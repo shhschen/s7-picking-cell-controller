@@ -1,0 +1,20 @@
+Name	Data type	Address	Comment
+isSrcTotePresent	Bool	%I0.0	Photo-eye at the source position, TRUE = a tote is there
+isSrcClamped	Bool	%I0.1	Source clamp sensor, TRUE = clamped
+isOrdTotePresent	Bool	%I0.2	Photo-eye at the order position
+isOrdClamped	Bool	%I0.3	Order clamp sensor
+isLightCurtainClear	Bool	%I0.4	Light curtain, TRUE = beam unbroken, normally closed
+isDoorClosed	Bool	%I0.5	Door switch chain, TRUE = door closed, normally closed
+cmdSrcInConveyor	Bool	%Q0.0	Run the source in-feed conveyor
+cmdSrcOutConveyor	Bool	%Q0.1	Run the source out-feed conveyor
+cmdSrcStop	Bool	%Q0.2	Extend the stop at the source position
+cmdSrcClamp	Bool	%Q0.3	Close the source clamp
+cmdOrdInConveyor	Bool	%Q0.4	Run the order in-feed conveyor
+cmdOrdOutConveyor	Bool	%Q0.5	Run the order out-feed conveyor
+cmdOrdStop	Bool	%Q0.6	Extend the stop at the order position
+cmdOrdClamp	Bool	%Q0.7	Close the order clamp
+cmdSrcToteRequest	Bool	%Q1.0	Ask the upstream system for a source tote
+cmdOrdToteRequest	Bool	%Q1.1	Ask the upstream system for an order tote
+cmdLampManualCheck	Bool	%Q1.2	Lamp: the order tote is flagged for manual check
+cmdBeaconFault	Bool	%Q1.3	Beacon: a fault or a safe stop is active
+scaleRaw	Int	%IW64	Order-tote scale, normalized 0 to 27648 for 0 to 20000 g

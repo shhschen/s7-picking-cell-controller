@@ -1,0 +1,31 @@
+DATA_BLOCK "RobotIf"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+NON_RETAIN
+"typeRobotInterface"
+
+BEGIN
+
+END_DATA_BLOCK
+
+
+DATA_BLOCK "SimInputs"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+NON_RETAIN
+"typeSimInputs"
+
+BEGIN
+
+END_DATA_BLOCK
+
+
+DATA_BLOCK "SimControl"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+NON_RETAIN
+"typeSimControl"
+
+BEGIN
+
+END_DATA_BLOCK

@@ -1,0 +1,50 @@
+TYPE "typeRobotPose"
+VERSION : 0.1
+   STRUCT
+      x : Int;   // mm
+      y : Int;   // mm
+      z : Int;   // mm
+      rotation : Int;   // 0.1 degree
+   END_STRUCT;
+
+END_TYPE
+
+
+TYPE "typeToRobot"
+VERSION : 0.1
+   STRUCT
+      enable : Bool;   // the robot may move; acknowledged by ready
+      reset : Bool;   // clear a fault; acknowledged by fault falling
+      pickRequest : Bool;   // pick at pickPose; acknowledged by pickAck
+      placeRequest : Bool;   // place at the order tote; acknowledged by placeDone
+      abort : Bool;   // stop and return home; acknowledged by inHome
+      pickPose : "typeRobotPose";   // stable while pickRequest is set
+   END_STRUCT;
+
+END_TYPE
+
+
+TYPE "typeFromRobot"
+VERSION : 0.1
+   STRUCT
+      ready : Bool;   // enabled and able to take a request
+      fault : Bool;   // the robot is in fault
+      pickAck : Bool;   // pose received, robot is moving
+      pickDone : Bool;   // the pick move finished; valid together with gripperVacuumOk
+      gripperVacuumOk : Bool;   // level, valid from pickDone until placeDone
+      placeDone : Bool;   // the place move finished
+      inHome : Bool;   // the robot is at its home position
+      faultCode : Int;   // valid while fault is set: 101 vacuum, 102 axis, 103 internal stop
+   END_STRUCT;
+
+END_TYPE
+
+
+TYPE "typeRobotInterface"
+VERSION : 0.1
+   STRUCT
+      toRobot : "typeToRobot";   // written only from OB1
+      fromRobot : "typeFromRobot";   // written only from OB30
+   END_STRUCT;
+
+END_TYPE

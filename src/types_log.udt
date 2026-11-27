@@ -1,0 +1,21 @@
+TYPE "typeFaultRecord"
+VERSION : 0.1
+   STRUCT
+      timeMs : DInt;   // CPU millisecond counter (TIME_TCK) when the record was written
+      source : Int;   // number of the OB that logged it: 100 startup, 80, 82, 86, 121
+      code : Int;   // event code, 0 when the OB gives none
+      detail : DInt;   // extra value, 0 when none
+   END_STRUCT;
+
+END_TYPE
+
+
+TYPE "typeFaultLog"
+VERSION : 0.1
+   STRUCT
+      nextIndex : Int;   // slot the next record goes to, always 0 to 31
+      totalCount : DInt;   // records written since the CPU started; above 32 the oldest are overwritten
+      records : Array[0..31] of "typeFaultRecord";
+   END_STRUCT;
+
+END_TYPE

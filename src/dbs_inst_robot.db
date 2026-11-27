@@ -1,0 +1,9 @@
+DATA_BLOCK "InstSimulateRobot"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+NON_RETAIN
+"SimulateRobot"
+
+BEGIN
+
+END_DATA_BLOCK

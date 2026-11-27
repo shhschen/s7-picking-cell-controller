@@ -1,0 +1,109 @@
+FUNCTION_BLOCK "GenerateRandom"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      seed : DInt;   // taken over on the first call and whenever reseed is TRUE
+      reseed : Bool;   // give a pulse, not a level: a held level restarts the sequence on every call
+      rangeMin : Int;
+      rangeMax : Int;
+   END_VAR
+
+   VAR_OUTPUT
+      raw : DInt;   // 0 to 32767
+      pct : Int;   // 0 to 99, for "does a x % event happen"
+      inRange : Int;   // rangeMin to rangeMax, inclusive
+   END_VAR
+
+   VAR
+      statState : LInt;
+      statIsSeeded : Bool;
+   END_VAR
+
+   VAR_TEMP
+      tempSpan : DInt;
+   END_VAR
+
+   VAR CONSTANT
+      LCG_MULT : LInt := 1103515245;
+      LCG_INC : LInt := 12345;
+      LCG_MOD : LInt := 2147483648;
+   END_VAR
+
+
+BEGIN
+   // A small linear-congruential generator. Each call to this block draws one
+   // number. The same seed always gives the same sequence, so test runs repeat.
+   // The state stays below 2^31, so state * LCG_MULT stays below 2^62 and fits an LInt.
+
+   #tempSpan := 1;
+
+   IF #reseed OR NOT #statIsSeeded THEN
+      #statState := ABS(DINT_TO_LINT(#seed)) MOD #LCG_MOD;
+      #statIsSeeded := TRUE;
+   END_IF;
+
+   #statState := (#statState * #LCG_MULT + #LCG_INC) MOD #LCG_MOD;
+
+   // The low bits of an LCG are weak, so use bits 16 to 30.
+   #raw := LINT_TO_DINT((#statState / 65536) MOD 32768);
+   #pct := DINT_TO_INT(#raw MOD 100);
+
+   #tempSpan := INT_TO_DINT(#rangeMax) - INT_TO_DINT(#rangeMin) + 1;
+   IF #tempSpan > 0 THEN
+      #inRange := #rangeMin + DINT_TO_INT(#raw MOD #tempSpan);
+   ELSE
+      #inRange := #rangeMin;
+   END_IF;
+END_FUNCTION_BLOCK
+
+
+FUNCTION "FormatDigits" : Void
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      value : DInt;   // taken as an absolute value; digits above the width are cut off
+      width : Int;   // 1 to 10
+   END_VAR
+
+   VAR_OUTPUT
+      digitsText : String;   // value, zero-padded on the left to width characters (an FC takes no length here; the caller's String[n] decides)
+   END_VAR
+
+   VAR_TEMP
+      tempI : Int;
+      tempWidth : Int;
+      tempDigit : Int;
+      tempAbs : DInt;
+      tempDivisor : DInt;
+   END_VAR
+
+
+BEGIN
+   // Zero-padded text from a number, built from standard string functions only.
+   // Used for tote IDs here and for the numeric fields of the telegrams later.
+
+   #tempI := 0;
+   #tempDigit := 0;
+   #tempWidth := #width;
+   IF #tempWidth < 1 THEN
+      #tempWidth := 1;
+   END_IF;
+   IF #tempWidth > 10 THEN
+      #tempWidth := 10;
+   END_IF;
+
+   #tempAbs := ABS(#value);
+
+   // divisor = 10 ^ (width - 1)
+   #tempDivisor := 1;
+   FOR #tempI := 2 TO #tempWidth DO
+      #tempDivisor := #tempDivisor * 10;
+   END_FOR;
+
+   #digitsText := '';
+   FOR #tempI := 1 TO #tempWidth DO
+      #tempDigit := DINT_TO_INT((#tempAbs / #tempDivisor) MOD 10);
+      #digitsText := CONCAT(IN1 := #digitsText, IN2 := MID(IN := '0123456789', L := 1, P := #tempDigit + 1));
+      #tempDivisor := #tempDivisor / 10;
+   END_FOR;
+END_FUNCTION

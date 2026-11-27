@@ -1,0 +1,45 @@
+TYPE "typeSimInputs"
+VERSION : 0.1
+   STRUCT
+      isSrcTotePresent : Bool;
+      isSrcClamped : Bool;
+      isOrdTotePresent : Bool;
+      isOrdClamped : Bool;
+      isLightCurtainClear : Bool := TRUE;   // the simulated cell starts with the guards closed
+      isDoorClosed : Bool := TRUE;
+      scaleRaw : Int;   // normalized 0 to 27648 for 0 to 20000 g, as an analog input would deliver
+      srcToteId : String[10];   // identification data, always simulated
+      ordToteId : String[10];
+      sourceItemsLeft : Int;   // items remaining in the source tote at the position
+      sourceItemWeightG : Int;   // unit weight of those items
+      orderToteWeightG : DInt;   // true weight on the order scale, before noise
+   END_STRUCT;
+
+END_TYPE
+
+
+TYPE "typeSimControl"
+VERSION : 0.1
+   STRUCT
+      missRatePct : Int := 4;   // missed grasp
+      dropRatePct : Int := 2;   // dropped item
+      doublePickRatePct : Int := 2;   // double pick; success is the remainder, 92 %
+      forceNextOutcome : Int := 0;   // 0 none, 1 miss, 2 drop, 3 double; used once, then cleared
+      robotCycleTimeMs : Int := 2500;   // one pick-and-place cycle
+      injectRobotFault : Int := 0;   // a fault code 101 to 103; the robot simulator raises it, then clears this
+      visionMinMs : Int := 150;   // reply time range
+      visionMaxMs : Int := 600;
+      visionExtraDelayMs : Int := 0;   // added to every reply (AT-04 uses 2000)
+      visionLinkEnabled : Bool := TRUE;   // FALSE cuts the link (AT-05)
+      visionNoCandidateRatePct : Int := 0;   // no candidate although items remain
+      visionLowScoreRatePct : Int := 0;   // candidates scored 20 to 59
+      sourceToteItems : Int := 50;   // items on the next source tote (AT-03 uses 6)
+      sourceItemWeightG : Int := 250;   // unit weight of the items on the next source tote
+      toteArrivalMs : Int := 3000;   // time from a tote request to its arrival
+      scaleNoiseG : Int := 2;   // scale noise, +/- grams
+      simLightCurtainBroken : Bool := FALSE;   // break a guard (AT-07)
+      simDoorOpen : Bool := FALSE;
+      randomSeed : DInt := 12345;   // seed of the random generators, so runs repeat
+   END_STRUCT;
+
+END_TYPE

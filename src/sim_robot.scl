@@ -1,0 +1,323 @@
+FUNCTION_BLOCK "SimulateRobot"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      tickMs : Int;   // time represented by one call (the OB30 interval)
+   END_VAR
+
+   VAR_OUTPUT
+      stateOut : Int;   // the robot's own state, for the watch table
+      outcomeOut : Int;   // outcome of the pick in progress or the last one: 0 success, 1 miss, 2 drop, 3 double
+   END_VAR
+
+   VAR
+      instRandom : "GenerateRandom";
+      statState : Int;
+      statOutcome : Int;
+      statElapsedMs : DInt;
+      statEnableMs : DInt;
+      statEnabled : Bool;
+      statFault : Bool;
+      statInitDone : Bool;
+      statAckDone : Bool;
+      statPickConsumed : Bool;
+      statPlaceConsumed : Bool;
+      statAbortConsumed : Bool;
+   END_VAR
+
+   VAR_TEMP
+      tempTickMs : DInt;
+      tempPickDoneMs : DInt;
+      tempPlaceMs : DInt;
+      tempDrawPct : Int;
+      tempItemsLeft : Int;
+      tempTake : Int;
+      tempUnits : Int;
+   END_VAR
+
+   VAR CONSTANT
+      RS_IDLE : Int := 0;
+      RS_PICKING : Int := 10;
+      RS_PICKED : Int := 20;
+      RS_PLACING : Int := 30;
+      RS_PLACED : Int := 40;
+      RS_HOMING : Int := 50;
+      RS_FAULT : Int := 90;
+      OC_SUCCESS : Int := 0;   // the numbers match SimControl.forceNextOutcome
+      OC_MISS : Int := 1;
+      OC_DROP : Int := 2;
+      OC_DOUBLE : Int := 3;
+      PICK_PCT : DInt := 60;   // pickDone comes at this share of the cycle time after pickRequest
+      PLACE_PCT : DInt := 40;   // placeDone comes at this share after placeRequest
+      ENABLE_DELAY_MS : DInt := 200;   // enable to ready
+      PICK_ACK_MS : DInt := 200;   // pickRequest to pickAck
+      HOME_MS : DInt := 1500;   // abort to inHome
+      RESET_MS : DInt := 400;   // reset to fault cleared
+      FAULT_BAD_STATE : Int := 103;   // an unknown state is reported as an internal stop
+   END_VAR
+
+
+BEGIN
+   // The simulated robot, a black box that answers the handshake of interface_spec
+   // section 7. It reads RobotIf.toRobot and writes RobotIf.fromRobot. It also moves the
+   // simulated field: items leave the source tote at pickDone, and the order scale
+   // rises at placeDone. Called from OB30 only, after SimulatePlant.
+   //
+   // Time is counted in calls, not read from a clock, like the other simulators.
+   //
+   // Choices this block fixes where the specification leaves room:
+   //   - enable is a level. While it is FALSE the robot does not move: ready is FALSE and
+   //     a pick or place already under way waits where it is. An abort still drives home.
+   //   - ready is TRUE while the robot is enabled, not in fault and not homing, and stays
+   //     TRUE through a normal pick and place.
+   //   - A request is read once per rise: the robot ignores a request that is still
+   //     held from an earlier cycle until the PLC has dropped it.
+   //   - An abort always runs the whole homing move, also from rest, so inHome falls and
+   //     rises again and the PLC sees a real acknowledgment.
+   //   - A reset is accepted only when the robot is home.
+   //   - SimControl.forceNextOutcome and SimControl.injectRobotFault are cleared here
+   //     once used, as the specification says.
+
+   #tempTickMs := INT_TO_DINT(#tickMs);
+   #tempPickDoneMs := (INT_TO_DINT("SimControl".robotCycleTimeMs) * #PICK_PCT) / 100;
+   #tempPlaceMs := (INT_TO_DINT("SimControl".robotCycleTimeMs) * #PLACE_PCT) / 100;
+   #tempDrawPct := 0;
+   #tempItemsLeft := 0;
+   #tempTake := 0;
+   #tempUnits := 0;
+
+   // A very short cycle time must still give the PLC time to see the acknowledgment.
+   IF #tempPickDoneMs <= #PICK_ACK_MS THEN
+      #tempPickDoneMs := #PICK_ACK_MS + #tempTickMs;
+   END_IF;
+   IF #tempPlaceMs < #tempTickMs THEN
+      #tempPlaceMs := #tempTickMs;
+   END_IF;
+
+   // --- first call: the robot starts at home --------------------------------
+   IF NOT #statInitDone THEN
+      "RobotIf".fromRobot.inHome := TRUE;
+      #statInitDone := TRUE;
+   END_IF;
+
+   // --- a request is consumed once and re-armed when the PLC drops it ----------
+   IF NOT "RobotIf".toRobot.pickRequest THEN
+      #statPickConsumed := FALSE;
+   END_IF;
+   IF NOT "RobotIf".toRobot.placeRequest THEN
+      #statPlaceConsumed := FALSE;
+   END_IF;
+   IF NOT "RobotIf".toRobot.abort THEN
+      #statAbortConsumed := FALSE;
+   END_IF;
+
+   // --- enable: a level, answered by ready after a short delay ----------------
+   IF "RobotIf".toRobot.enable THEN
+      IF NOT #statEnabled THEN
+         #statEnableMs := #statEnableMs + #tempTickMs;
+         IF #statEnableMs >= #ENABLE_DELAY_MS THEN
+            #statEnabled := TRUE;
+         END_IF;
+      END_IF;
+   ELSE
+      #statEnableMs := 0;
+      #statEnabled := FALSE;
+   END_IF;
+
+   // --- fault injection -----------------------------------------------------
+   IF "SimControl".injectRobotFault <> 0 THEN
+      IF ("SimControl".injectRobotFault >= 101) AND ("SimControl".injectRobotFault <= 103) AND NOT #statFault THEN
+         #statFault := TRUE;
+         "RobotIf".fromRobot.fault := TRUE;
+         "RobotIf".fromRobot.faultCode := "SimControl".injectRobotFault;
+         "RobotIf".fromRobot.pickAck := FALSE;
+         "RobotIf".fromRobot.pickDone := FALSE;
+         "RobotIf".fromRobot.placeDone := FALSE;
+         "RobotIf".fromRobot.gripperVacuumOk := FALSE;
+         // A homing move already under way finishes first. inHome is left as it is:
+         // FALSE if the robot was moving, TRUE if it was at rest.
+         IF #statState <> #RS_HOMING THEN
+            #statElapsedMs := 0;
+            #statState := #RS_FAULT;
+         END_IF;
+      END_IF;
+      // Used once. A value outside 101 to 103, or one given during a fault, is dropped.
+      "SimControl".injectRobotFault := 0;
+   END_IF;
+
+   // --- abort: stop and drive home --------------------------------------------
+   IF "RobotIf".toRobot.abort AND NOT #statAbortConsumed AND (#statState <> #RS_HOMING) THEN
+      #statAbortConsumed := TRUE;
+      "RobotIf".fromRobot.pickAck := FALSE;
+      "RobotIf".fromRobot.pickDone := FALSE;
+      "RobotIf".fromRobot.placeDone := FALSE;
+      "RobotIf".fromRobot.gripperVacuumOk := FALSE;
+      "RobotIf".fromRobot.inHome := FALSE;
+      #statElapsedMs := 0;
+      #statState := #RS_HOMING;
+   END_IF;
+
+   // --- a new pick: from rest, or as a retry after a missed grasp -----------
+   IF "RobotIf".toRobot.pickRequest AND NOT #statPickConsumed AND #statEnabled AND ((#statState = #RS_IDLE) OR (#statState = #RS_PICKED)) THEN
+      #statPickConsumed := TRUE;
+      #statAckDone := FALSE;
+      #statElapsedMs := 0;
+      "RobotIf".fromRobot.pickDone := FALSE;
+      "RobotIf".fromRobot.gripperVacuumOk := FALSE;
+      "RobotIf".fromRobot.inHome := FALSE;
+
+      // One number is drawn for every pick, so a run repeats with the same seed
+      // whether or not the outcome is then forced.
+      #instRandom(seed := "SimControl".randomSeed + 1,
+                  reseed := FALSE,
+                  rangeMin := 0,
+                  rangeMax := 99);
+      #tempDrawPct := #instRandom.pct;
+      IF #tempDrawPct < "SimControl".missRatePct THEN
+         #statOutcome := #OC_MISS;
+      ELSIF #tempDrawPct < ("SimControl".missRatePct + "SimControl".dropRatePct) THEN
+         #statOutcome := #OC_DROP;
+      ELSIF #tempDrawPct < ("SimControl".missRatePct + "SimControl".dropRatePct + "SimControl".doublePickRatePct) THEN
+         #statOutcome := #OC_DOUBLE;
+      ELSE
+         #statOutcome := #OC_SUCCESS;
+      END_IF;
+
+      IF ("SimControl".forceNextOutcome >= 1) AND ("SimControl".forceNextOutcome <= 3) THEN
+         #statOutcome := "SimControl".forceNextOutcome;
+      END_IF;
+      "SimControl".forceNextOutcome := 0;
+
+      #statState := #RS_PICKING;
+   END_IF;
+
+   // --- the state machine -----------------------------------------------------
+   CASE #statState OF
+      #RS_IDLE:
+         // At rest and at home. A pick is taken above, an abort or a fault ends here too.
+         "RobotIf".fromRobot.inHome := TRUE;
+
+      #RS_PICKING:
+         IF #statEnabled THEN
+            #statElapsedMs := #statElapsedMs + #tempTickMs;
+         END_IF;
+         IF (NOT #statAckDone) AND (#statElapsedMs >= #PICK_ACK_MS) THEN
+            "RobotIf".fromRobot.pickAck := TRUE;
+            #statAckDone := TRUE;
+         END_IF;
+         IF #statElapsedMs >= #tempPickDoneMs THEN
+            "RobotIf".fromRobot.pickDone := TRUE;
+            "RobotIf".fromRobot.gripperVacuumOk := (#statOutcome <> #OC_MISS);
+            // A success takes one item out of the source tote, a double pick two. A
+            // dropped item and a missed grasp take none from the count.
+            IF #statOutcome = #OC_SUCCESS THEN
+               #tempTake := 1;
+            ELSIF #statOutcome = #OC_DOUBLE THEN
+               #tempTake := 2;
+            ELSE
+               #tempTake := 0;
+            END_IF;
+            #tempItemsLeft := "SimInputs".sourceItemsLeft;
+            IF #tempItemsLeft >= #tempTake THEN
+               "SimInputs".sourceItemsLeft := #tempItemsLeft - #tempTake;
+            ELSE
+               "SimInputs".sourceItemsLeft := 0;
+            END_IF;
+            #statState := #RS_PICKED;
+         END_IF;
+
+      #RS_PICKED:
+         // pickDone is set. The PLC places (placeRequest) or, after a missed grasp,
+         // asks for another pick, which is taken above.
+         IF "RobotIf".toRobot.placeRequest AND NOT #statPlaceConsumed AND #statEnabled THEN
+            #statPlaceConsumed := TRUE;
+            "RobotIf".fromRobot.pickDone := FALSE;
+            #statElapsedMs := 0;
+            #statState := #RS_PLACING;
+         END_IF;
+
+      #RS_PLACING:
+         IF #statEnabled THEN
+            #statElapsedMs := #statElapsedMs + #tempTickMs;
+         END_IF;
+         // A dropped item: the vacuum falls half-way through the place move.
+         IF (#statOutcome = #OC_DROP) AND (#statElapsedMs >= (#tempPlaceMs / 2)) THEN
+            "RobotIf".fromRobot.gripperVacuumOk := FALSE;
+         END_IF;
+         IF #statElapsedMs >= #tempPlaceMs THEN
+            "RobotIf".fromRobot.placeDone := TRUE;
+            // The scale rises by one unit weight for a success, two for a double pick,
+            // and only if an order tote is there to receive the item.
+            IF #statOutcome = #OC_SUCCESS THEN
+               #tempUnits := 1;
+            ELSIF #statOutcome = #OC_DOUBLE THEN
+               #tempUnits := 2;
+            ELSE
+               #tempUnits := 0;
+            END_IF;
+            IF (#tempUnits > 0) AND "SimInputs".isOrdTotePresent THEN
+               "SimInputs".orderToteWeightG := "SimInputs".orderToteWeightG + INT_TO_DINT(#tempUnits) * INT_TO_DINT("SimInputs".sourceItemWeightG);
+            END_IF;
+            #statState := #RS_PLACED;
+         END_IF;
+
+      #RS_PLACED:
+         // placeDone stays up, and so does the vacuum level the PLC reads with it,
+         // until the PLC drops placeRequest.
+         IF NOT "RobotIf".toRobot.placeRequest THEN
+            "RobotIf".fromRobot.placeDone := FALSE;
+            "RobotIf".fromRobot.gripperVacuumOk := FALSE;
+            "RobotIf".fromRobot.inHome := TRUE;
+            #statState := #RS_IDLE;
+         END_IF;
+
+      #RS_HOMING:
+         // Not held up by enable: driving home is the robot's own reaction to an abort.
+         #statElapsedMs := #statElapsedMs + #tempTickMs;
+         IF #statElapsedMs >= #HOME_MS THEN
+            "RobotIf".fromRobot.inHome := TRUE;
+            IF NOT "RobotIf".toRobot.abort THEN
+               #statElapsedMs := 0;
+               IF #statFault THEN
+                  #statState := #RS_FAULT;
+               ELSE
+                  #statState := #RS_IDLE;
+               END_IF;
+            END_IF;
+         END_IF;
+
+      #RS_FAULT:
+         // Waits for the PLC's reset, which counts only while the robot is home.
+         IF "RobotIf".toRobot.reset AND "RobotIf".fromRobot.inHome THEN
+            #statElapsedMs := #statElapsedMs + #tempTickMs;
+            IF #statElapsedMs >= #RESET_MS THEN
+               #statFault := FALSE;
+               "RobotIf".fromRobot.fault := FALSE;
+               "RobotIf".fromRobot.faultCode := 0;
+               #statElapsedMs := 0;
+               #statState := #RS_IDLE;
+            END_IF;
+         ELSE
+            #statElapsedMs := 0;
+         END_IF;
+
+      ELSE
+         // An unknown state: report an internal stop.
+         #statFault := TRUE;
+         "RobotIf".fromRobot.fault := TRUE;
+         "RobotIf".fromRobot.faultCode := #FAULT_BAD_STATE;
+         #statElapsedMs := 0;
+         #statState := #RS_FAULT;
+   END_CASE;
+
+   // --- the acknowledgments that follow the PLC ---------------------------------
+   // pickAck is dropped once the PLC has dropped pickRequest.
+   IF #statAckDone AND NOT "RobotIf".toRobot.pickRequest THEN
+      "RobotIf".fromRobot.pickAck := FALSE;
+   END_IF;
+
+   "RobotIf".fromRobot.ready := #statEnabled AND NOT #statFault AND (#statState <> #RS_HOMING);
+
+   #stateOut := #statState;
+   #outcomeOut := #statOutcome;
+END_FUNCTION_BLOCK

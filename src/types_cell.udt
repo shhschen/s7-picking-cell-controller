@@ -1,0 +1,80 @@
+TYPE "typeCellInputs"
+VERSION : 0.1
+   STRUCT
+      isSrcTotePresent : Bool;   // photo-eye at the source position, TRUE = a tote is there
+      isSrcClamped : Bool;   // source clamp sensor, TRUE = clamped
+      isOrdTotePresent : Bool;   // photo-eye at the order position
+      isOrdClamped : Bool;   // order clamp sensor
+      isLightCurtainClear : Bool;   // TRUE = beam unbroken (normally closed, a broken wire reads FALSE)
+      isDoorClosed : Bool;   // TRUE = door closed (normally closed)
+      scaleGrams : DInt;   // order-tote scale, grams, filtered
+      srcToteId : String[10];   // ID of the tote at the source position, empty if none
+      ordToteId : String[10];   // ID of the tote at the order position, empty if none
+   END_STRUCT;
+
+END_TYPE
+
+
+TYPE "typeCellOutputs"
+VERSION : 0.1
+   STRUCT
+      cmdSrcInConveyor : Bool;   // run the source in-feed conveyor
+      cmdSrcOutConveyor : Bool;   // run the source out-feed conveyor
+      cmdSrcStop : Bool;   // extend the stop at the source position
+      cmdSrcClamp : Bool;   // close the source clamp
+      cmdOrdInConveyor : Bool;   // run the order in-feed conveyor
+      cmdOrdOutConveyor : Bool;   // run the order out-feed conveyor
+      cmdOrdStop : Bool;   // extend the stop at the order position
+      cmdOrdClamp : Bool;   // close the order clamp
+      cmdSrcToteRequest : Bool;   // ask the upstream system for a source tote
+      cmdOrdToteRequest : Bool;   // ask the upstream system for an order tote
+      cmdLampManualCheck : Bool;   // lamp: the order tote is flagged for manual check
+      cmdBeaconFault : Bool;   // beacon: a fault or a safe stop is active
+   END_STRUCT;
+
+END_TYPE
+
+
+TYPE "typeCellCommand"
+VERSION : 0.1
+   STRUCT
+      reqMode : Int;   // 0 Stop, 1 Auto, 2 Step, 3 Manual
+      cmdStep : Bool;   // Step mode: run one pick cycle; the logic clears it
+      cmdReset : Bool;   // reset a safe stop or a robot fault; the logic clears it
+      cmdClearMetrics : Bool;   // zero the metrics; the logic clears it
+      cmdAddOrder : Bool;   // append newOrder to the queue; the logic clears it
+      newOrder : Struct
+         orderId : DInt;
+         quantity : Int;
+         productId : String[12];   // must match a product in Products
+      END_STRUCT;
+      manSrcInConveyor : Bool;   // Manual mode requests, subject to the interlocks
+      manSrcOutConveyor : Bool;
+      manSrcStop : Bool;
+      manSrcClamp : Bool;
+      manOrdInConveyor : Bool;
+      manOrdOutConveyor : Bool;
+      manOrdStop : Bool;
+      manOrdClamp : Bool;
+      manSrcToteRequest : Bool;
+      manOrdToteRequest : Bool;
+   END_STRUCT;
+
+END_TYPE
+
+
+TYPE "typeCellStatus"
+VERSION : 0.1
+   STRUCT
+      mode : Int;   // the mode in effect
+      orderState : Int;   // current state constant of ExecuteOrder
+      pickCycleState : Int;   // current state constant of RunPickCycle
+      srcPositionState : Int;   // current state constant of the source ControlPosition
+      ordPositionState : Int;   // current state constant of the order ControlPosition
+      pauseReason : Int;   // 0 none, 1 starved, 2 vision, 3 robot, 4 safety
+      activeOrderId : DInt;   // the order being executed
+      itemsPicked : Int;   // items confirmed so far for it
+      lastResult : Int;   // the last pick-cycle result code
+   END_STRUCT;
+
+END_TYPE

@@ -1,0 +1,13 @@
+# Python virtual environment and caches
+tools/.venv/
+__pycache__/
+*.pyc
+
+# TIA Portal projects and archives stay out of the repository
+*.ap21
+*.zap21
+*.zap
+*.zip
+
+# Generated reading copies of the docs (md_to_html.py); GitHub renders the Markdown
+docs/*.html

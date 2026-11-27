@@ -1,0 +1,212 @@
+FUNCTION_BLOCK "SimulatePosition"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      tickMs : Int;   // time represented by one call (the OB30 interval)
+      toteRequest : Bool;   // the controller asks upstream for a tote
+      cmdInConveyor : Bool;
+      cmdOutConveyor : Bool;
+      cmdStop : Bool;
+      cmdClamp : Bool;
+      arrivalTimeMs : Int;   // time from the request to the tote reaching the stop
+      idPrefix : String[3];   // first characters of the tote ID
+   END_VAR
+
+   VAR_OUTPUT
+      isTotePresent : Bool;
+      isClamped : Bool;
+      justArrived : Bool;   // TRUE for one call when a tote reaches the position
+      justLeft : Bool;   // TRUE for one call when a tote leaves the position
+      toteId : String[10];   // empty when no tote is at the position
+      stateOut : Int;
+      isFault : Bool;
+   END_VAR
+
+   VAR
+      statState : Int;
+      statElapsedMs : DInt;
+      statClampMs : DInt;
+      statToteCounter : DInt;
+   END_VAR
+
+   VAR_TEMP
+      tempTickMs : DInt;
+      tempDigits : String[10];
+   END_VAR
+
+   VAR CONSTANT
+      SP_EMPTY : Int := 0;
+      SP_ARRIVING : Int := 10;
+      SP_AT_POSITION : Int := 20;
+      SP_LEAVING : Int := 30;
+      SP_FAULT : Int := 90;
+      CLAMP_LAG_MS : DInt := 300;   // the clamp sensor follows the command with this delay
+      LEAVE_TRAVEL_MS : DInt := 1000;   // time a released tote needs to clear the position
+   END_VAR
+
+
+BEGIN
+   // One tote position of the simulated cell, used for the source and the order position.
+   // Time is counted in calls, not read from a clock, so a slow OB30 slows the
+   // simulation down instead of skipping steps.
+   //
+   // A tote arrives arrivalTimeMs after a request, but it stops at the position only
+   // while the in-feed conveyor runs and the stop is extended. Otherwise it waits
+   // upstream. It leaves when the out-feed runs with the stop retracted and the clamp open.
+
+   #justArrived := FALSE;
+   #justLeft := FALSE;
+   #tempDigits := '';
+   #tempTickMs := INT_TO_DINT(#tickMs);
+
+   CASE #statState OF
+      #SP_EMPTY:
+         #statElapsedMs := 0;
+         #statClampMs := 0;
+         #toteId := '';
+         IF #toteRequest THEN
+            #statState := #SP_ARRIVING;
+         END_IF;
+
+      #SP_ARRIVING:
+         #statElapsedMs := #statElapsedMs + #tempTickMs;
+         IF #statElapsedMs >= INT_TO_DINT(#arrivalTimeMs) AND #cmdInConveyor AND #cmdStop THEN
+            #statToteCounter := #statToteCounter + 1;
+            "FormatDigits"(value := #statToteCounter, width := 7, digitsText => #tempDigits);
+            #toteId := CONCAT(IN1 := #idPrefix, IN2 := #tempDigits);
+            #statClampMs := 0;
+            #justArrived := TRUE;
+            #statState := #SP_AT_POSITION;
+         END_IF;
+
+      #SP_AT_POSITION:
+         IF #cmdClamp THEN
+            #statClampMs := #statClampMs + #tempTickMs;
+         ELSE
+            #statClampMs := 0;
+         END_IF;
+         IF #cmdOutConveyor AND NOT #cmdStop AND NOT #cmdClamp THEN
+            #toteId := '';
+            #statElapsedMs := 0;
+            #justLeft := TRUE;
+            #statState := #SP_LEAVING;
+         END_IF;
+
+      #SP_LEAVING:
+         #statElapsedMs := #statElapsedMs + #tempTickMs;
+         IF #statElapsedMs >= #LEAVE_TRAVEL_MS THEN
+            #statState := #SP_EMPTY;
+         END_IF;
+
+      #SP_FAULT:
+         // Left only by a restart of the CPU: the instance data is not retentive.
+         #statState := #SP_FAULT;
+
+      ELSE
+         #statState := #SP_FAULT;
+   END_CASE;
+
+   #isTotePresent := (#statState = #SP_AT_POSITION);
+   #isClamped := #isTotePresent AND (#statClampMs >= #CLAMP_LAG_MS);
+   #stateOut := #statState;
+   #isFault := (#statState = #SP_FAULT);
+END_FUNCTION_BLOCK
+
+
+FUNCTION_BLOCK "SimulatePlant"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      tickMs : Int;   // the OB30 interval
+   END_VAR
+
+   VAR
+      instSource : "SimulatePosition";
+      instOrder : "SimulatePosition";
+      instNoise : "GenerateRandom";
+   END_VAR
+
+   VAR_TEMP
+      tempWeightG : DInt;
+      tempRaw : DInt;
+      tempNoiseG : Int;
+   END_VAR
+
+   VAR CONSTANT
+      ORDER_TOTE_TARE_G : DInt := 1500;   // an empty order tote weighs this much
+      SCALE_FULL_G : DInt := 20000;
+      SCALE_FULL_RAW : DInt := 27648;   // normalized analog value for full scale
+   END_VAR
+
+
+BEGIN
+   // The simulated field: two tote positions, the guards and the order scale.
+   // Reads CellOut and SimControl, writes SimInputs. Called from OB30 only.
+
+   #tempWeightG := 0;
+   #tempRaw := 0;
+   #tempNoiseG := 0;
+
+   // --- the two positions ---------------------------------------------------
+   #instSource(tickMs := #tickMs,
+               toteRequest := "CellOut".cmdSrcToteRequest,
+               cmdInConveyor := "CellOut".cmdSrcInConveyor,
+               cmdOutConveyor := "CellOut".cmdSrcOutConveyor,
+               cmdStop := "CellOut".cmdSrcStop,
+               cmdClamp := "CellOut".cmdSrcClamp,
+               arrivalTimeMs := "SimControl".toteArrivalMs,
+               idPrefix := 'SRC');
+
+   #instOrder(tickMs := #tickMs,
+              toteRequest := "CellOut".cmdOrdToteRequest,
+              cmdInConveyor := "CellOut".cmdOrdInConveyor,
+              cmdOutConveyor := "CellOut".cmdOrdOutConveyor,
+              cmdStop := "CellOut".cmdOrdStop,
+              cmdClamp := "CellOut".cmdOrdClamp,
+              arrivalTimeMs := "SimControl".toteArrivalMs,
+              idPrefix := 'ORD');
+
+   // --- what a tote brings and takes away ------------------------------------
+   IF #instSource.justArrived THEN
+      "SimInputs".sourceItemsLeft := "SimControl".sourceToteItems;
+      "SimInputs".sourceItemWeightG := "SimControl".sourceItemWeightG;
+   END_IF;
+   IF #instSource.justLeft THEN
+      "SimInputs".sourceItemsLeft := 0;
+   END_IF;
+   IF #instOrder.justArrived THEN
+      "SimInputs".orderToteWeightG := #ORDER_TOTE_TARE_G;
+   END_IF;
+   IF #instOrder.justLeft THEN
+      "SimInputs".orderToteWeightG := 0;
+   END_IF;
+
+   // --- sensors -------------------------------------------------------------
+   "SimInputs".isSrcTotePresent := #instSource.isTotePresent;
+   "SimInputs".isSrcClamped := #instSource.isClamped;
+   "SimInputs".srcToteId := #instSource.toteId;
+   "SimInputs".isOrdTotePresent := #instOrder.isTotePresent;
+   "SimInputs".isOrdClamped := #instOrder.isClamped;
+   "SimInputs".ordToteId := #instOrder.toteId;
+
+   // --- guards: the normally closed contacts read TRUE while all is well -----
+   "SimInputs".isLightCurtainClear := NOT "SimControl".simLightCurtainBroken;
+   "SimInputs".isDoorClosed := NOT "SimControl".simDoorOpen;
+
+   // --- scale: true weight plus noise, as a normalized analog value ----------
+   #instNoise(seed := "SimControl".randomSeed + 3,
+              reseed := FALSE,
+              rangeMin := 0 - "SimControl".scaleNoiseG,
+              rangeMax := "SimControl".scaleNoiseG);
+   #tempNoiseG := #instNoise.inRange;
+
+   #tempWeightG := "SimInputs".orderToteWeightG + INT_TO_DINT(#tempNoiseG);
+   IF #tempWeightG < 0 THEN
+      #tempWeightG := 0;
+   END_IF;
+   IF #tempWeightG > #SCALE_FULL_G THEN
+      #tempWeightG := #SCALE_FULL_G;
+   END_IF;
+   #tempRaw := (#tempWeightG * #SCALE_FULL_RAW) / #SCALE_FULL_G;
+   "SimInputs".scaleRaw := DINT_TO_INT(#tempRaw);
+END_FUNCTION_BLOCK

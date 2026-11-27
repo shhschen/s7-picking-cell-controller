@@ -1,0 +1,50 @@
+FUNCTION "WriteFaultLog" : Void
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      logSource : Int;   // number of the OB that logs: 100, 80, 82, 86, 121
+      logCode : Int;   // event code, 0 when there is none
+      logDetail : DInt;   // extra value, 0 when there is none
+   END_VAR
+
+   VAR_TEMP
+      tempIndex : Int;
+      tempTime : Time;
+   END_VAR
+
+   VAR CONSTANT
+      LOG_LAST : Int := 31;   // index of the last slot of FaultLog.records
+   END_VAR
+
+
+BEGIN
+   // Appends one record to the ring buffer FaultLog. The slot is written first and
+   // nextIndex is advanced last, the same order as for the telegram buffers.
+   //
+   // Several OBs call this block and a higher-priority OB can interrupt another one
+   // between two statements. Two records may then land in the same slot, so one is
+   // lost or mixed. That is accepted for a diagnostic log: the index is checked
+   // before use, so it can never leave the array and nothing can stop the CPU.
+
+   #tempIndex := 0;
+   #tempTime := T#0ms;
+
+   #tempIndex := "FaultLog".nextIndex;
+   IF (#tempIndex < 0) OR (#tempIndex > #LOG_LAST) THEN
+      #tempIndex := 0;
+   END_IF;
+
+   #tempTime := TIME_TCK();
+
+   "FaultLog".records[#tempIndex].timeMs := TIME_TO_DINT(#tempTime);
+   "FaultLog".records[#tempIndex].source := #logSource;
+   "FaultLog".records[#tempIndex].code := #logCode;
+   "FaultLog".records[#tempIndex].detail := #logDetail;
+   "FaultLog".totalCount := "FaultLog".totalCount + 1;
+
+   #tempIndex := #tempIndex + 1;
+   IF #tempIndex > #LOG_LAST THEN
+      #tempIndex := 0;
+   END_IF;
+   "FaultLog".nextIndex := #tempIndex;
+END_FUNCTION

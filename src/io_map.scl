@@ -1,0 +1,205 @@
+FUNCTION_BLOCK "DebounceSignal"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      rawIn : Bool;   // the signal as it comes from the field
+      debounceTime : Time;   // how long a new level must hold before it is accepted
+   END_VAR
+
+   VAR_OUTPUT
+      stableOut : Bool;   // the debounced signal
+   END_VAR
+
+   VAR
+      statStable : Bool;
+      statTimer : TON_TIME;
+   END_VAR
+
+   VAR_TEMP
+      tempDiffers : Bool;
+   END_VAR
+
+
+BEGIN
+   // A symmetric debounce: the output follows the input only after the input
+   // has differed from the output for debounceTime without a break. A glitch
+   // shorter than that restarts nothing and changes nothing.
+   // The timer is called on every cycle, with its input computed from the signals.
+
+   #tempDiffers := FALSE;
+   #tempDiffers := #rawIn XOR #statStable;
+
+   #statTimer(IN := #tempDiffers, PT := #debounceTime);
+
+   IF #statTimer.Q THEN
+      #statStable := #rawIn;
+   END_IF;
+
+   #stableOut := #statStable;
+END_FUNCTION_BLOCK
+
+
+FUNCTION_BLOCK "MapInputs"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR
+      instSrcPresent : "DebounceSignal";
+      instSrcClamped : "DebounceSignal";
+      instOrdPresent : "DebounceSignal";
+      instOrdClamped : "DebounceSignal";
+      statSampleTimer : TON_TIME;
+      statScaleSamples : Array[0..7] of DInt;
+      statSampleIndex : Int;
+      statSampleSum : DInt;
+      statIsSeeded : Bool;
+   END_VAR
+
+   VAR_TEMP
+      tempSrcPresent : Bool;
+      tempSrcClamped : Bool;
+      tempOrdPresent : Bool;
+      tempOrdClamped : Bool;
+      tempLightCurtainClear : Bool;
+      tempDoorClosed : Bool;
+      tempScaleRaw : Int;
+      tempScaleG : DInt;
+      tempTakeSample : Bool;
+      tempI : Int;
+   END_VAR
+
+   VAR CONSTANT
+      DEBOUNCE_TIME : Time := T#20ms;   // photo-eyes and clamp sensors
+      SAMPLE_TIME : Time := T#20ms;   // one scale sample per this time
+      SAMPLE_COUNT : DInt := 8;   // samples in the moving average; the array has this many entries
+      SAMPLE_LAST : Int := 7;   // index of the last entry
+      SCALE_FULL_G : DInt := 20000;   // scale range, grams
+      SCALE_FULL_RAW : DInt := 27648;   // normalized analog value for full scale
+   END_VAR
+
+
+BEGIN
+   // The only reader of the field inputs. With SIM_ENABLE the values come from
+   // SimInputs, otherwise from the %I tags of the I/O list; the logic behind this
+   // block reads CellIn and cannot tell which. Only this block and MapOutputs may
+   // refer to %I and %Q tags (checked in the cross-reference list at the end).
+   //
+   // Every signal is read once into a temp, so a value cannot change between its
+   // two uses even if OB30 writes SimInputs in the middle of this block.
+
+   #tempSrcPresent := FALSE;
+   #tempSrcClamped := FALSE;
+   #tempOrdPresent := FALSE;
+   #tempOrdClamped := FALSE;
+   #tempLightCurtainClear := FALSE;
+   #tempDoorClosed := FALSE;
+   #tempScaleRaw := 0;
+   #tempScaleG := 0;
+   #tempTakeSample := FALSE;
+   #tempI := 0;
+
+   // --- where the values come from -------------------------------------------
+   IF "SIM_ENABLE" THEN
+      #tempSrcPresent := "SimInputs".isSrcTotePresent;
+      #tempSrcClamped := "SimInputs".isSrcClamped;
+      #tempOrdPresent := "SimInputs".isOrdTotePresent;
+      #tempOrdClamped := "SimInputs".isOrdClamped;
+      #tempLightCurtainClear := "SimInputs".isLightCurtainClear;
+      #tempDoorClosed := "SimInputs".isDoorClosed;
+      #tempScaleRaw := "SimInputs".scaleRaw;
+   ELSE
+      #tempSrcPresent := "isSrcTotePresent";
+      #tempSrcClamped := "isSrcClamped";
+      #tempOrdPresent := "isOrdTotePresent";
+      #tempOrdClamped := "isOrdClamped";
+      #tempLightCurtainClear := "isLightCurtainClear";
+      #tempDoorClosed := "isDoorClosed";
+      #tempScaleRaw := "scaleRaw";
+   END_IF;
+
+   // --- tote and clamp sensors: debounced ------------------------------------
+   #instSrcPresent(rawIn := #tempSrcPresent, debounceTime := #DEBOUNCE_TIME);
+   #instSrcClamped(rawIn := #tempSrcClamped, debounceTime := #DEBOUNCE_TIME);
+   #instOrdPresent(rawIn := #tempOrdPresent, debounceTime := #DEBOUNCE_TIME);
+   #instOrdClamped(rawIn := #tempOrdClamped, debounceTime := #DEBOUNCE_TIME);
+
+   "CellIn".isSrcTotePresent := #instSrcPresent.stableOut;
+   "CellIn".isSrcClamped := #instSrcClamped.stableOut;
+   "CellIn".isOrdTotePresent := #instOrdPresent.stableOut;
+   "CellIn".isOrdClamped := #instOrdClamped.stableOut;
+
+   // --- guards: passed on at once, never delayed ------------------------------
+   // Both are normally closed contacts, so a broken wire reads FALSE and counts
+   // as a violated guard.
+   "CellIn".isLightCurtainClear := #tempLightCurtainClear;
+   "CellIn".isDoorClosed := #tempDoorClosed;
+
+   // --- tote IDs: always simulated, a barcode reader would deliver them --------
+   // They are not debounced, so an ID appears about DEBOUNCE_TIME before the
+   // matching presence signal and disappears the same amount before it.
+   // Read an ID on the rising edge of the presence signal, not while it is FALSE.
+   "CellIn".srcToteId := "SimInputs".srcToteId;
+   "CellIn".ordToteId := "SimInputs".ordToteId;
+
+   // --- scale: normalized value to grams, then a moving average ---------------
+   #tempScaleG := (INT_TO_DINT(#tempScaleRaw) * #SCALE_FULL_G) / #SCALE_FULL_RAW;
+   IF #tempScaleG < 0 THEN
+      #tempScaleG := 0;
+   END_IF;
+   IF #tempScaleG > #SCALE_FULL_G THEN
+      #tempScaleG := #SCALE_FULL_G;
+   END_IF;
+
+   // One sample per SAMPLE_TIME. The timer restarts itself and is called on every cycle.
+   #statSampleTimer(IN := NOT #statSampleTimer.Q, PT := #SAMPLE_TIME);
+   #tempTakeSample := #statSampleTimer.Q;
+
+   IF NOT #statIsSeeded THEN
+      // First call: fill the window with the first reading, so the average starts correct.
+      FOR #tempI := 0 TO #SAMPLE_LAST DO
+         #statScaleSamples[#tempI] := #tempScaleG;
+      END_FOR;
+      #statSampleSum := #tempScaleG * #SAMPLE_COUNT;
+      #statSampleIndex := 0;
+      #statIsSeeded := TRUE;
+   ELSIF #tempTakeSample THEN
+      #statSampleSum := #statSampleSum - #statScaleSamples[#statSampleIndex] + #tempScaleG;
+      #statScaleSamples[#statSampleIndex] := #tempScaleG;
+      #statSampleIndex := #statSampleIndex + 1;
+      IF #statSampleIndex > #SAMPLE_LAST THEN
+         #statSampleIndex := 0;
+      END_IF;
+   END_IF;
+
+   // Rounded to the nearest gram.
+   "CellIn".scaleGrams := (#statSampleSum + #SAMPLE_COUNT / 2) / #SAMPLE_COUNT;
+END_FUNCTION_BLOCK
+
+
+FUNCTION "MapOutputs" : Void
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+
+
+BEGIN
+   // The only writer of the field outputs. Copies CellOut to the %Q tags of the
+   // I/O list. With SIM_ENABLE nothing is written: SimulatePlant reads CellOut
+   // itself and there is no rack behind the tags.
+   //
+   // No static data, so this is an FC. The logic never writes a %Q tag; it sets a
+   // member of CellOut and this block carries it out.
+
+   IF NOT "SIM_ENABLE" THEN
+      "cmdSrcInConveyor" := "CellOut".cmdSrcInConveyor;
+      "cmdSrcOutConveyor" := "CellOut".cmdSrcOutConveyor;
+      "cmdSrcStop" := "CellOut".cmdSrcStop;
+      "cmdSrcClamp" := "CellOut".cmdSrcClamp;
+      "cmdOrdInConveyor" := "CellOut".cmdOrdInConveyor;
+      "cmdOrdOutConveyor" := "CellOut".cmdOrdOutConveyor;
+      "cmdOrdStop" := "CellOut".cmdOrdStop;
+      "cmdOrdClamp" := "CellOut".cmdOrdClamp;
+      "cmdSrcToteRequest" := "CellOut".cmdSrcToteRequest;
+      "cmdOrdToteRequest" := "CellOut".cmdOrdToteRequest;
+      "cmdLampManualCheck" := "CellOut".cmdLampManualCheck;
+      "cmdBeaconFault" := "CellOut".cmdBeaconFault;
+   END_IF;
+END_FUNCTION

@@ -1,0 +1,42 @@
+DATA_BLOCK "FaultLog"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+NON_RETAIN
+"typeFaultLog"
+
+BEGIN
+
+END_DATA_BLOCK
+
+
+DATA_BLOCK "InstMapInputs"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+NON_RETAIN
+"MapInputs"
+
+BEGIN
+
+END_DATA_BLOCK
+
+
+DATA_BLOCK "InstControlCell"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+NON_RETAIN
+"ControlCell"
+
+BEGIN
+
+END_DATA_BLOCK
+
+
+DATA_BLOCK "InstSimulatePlant"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+NON_RETAIN
+"SimulatePlant"
+
+BEGIN
+
+END_DATA_BLOCK

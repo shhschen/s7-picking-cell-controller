@@ -1,0 +1,42 @@
+DATA_BLOCK "CellIn"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+NON_RETAIN
+"typeCellInputs"
+
+BEGIN
+
+END_DATA_BLOCK
+
+
+DATA_BLOCK "CellOut"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+NON_RETAIN
+"typeCellOutputs"
+
+BEGIN
+
+END_DATA_BLOCK
+
+
+DATA_BLOCK "CellCmd"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+NON_RETAIN
+"typeCellCommand"
+
+BEGIN
+
+END_DATA_BLOCK
+
+
+DATA_BLOCK "CellStatus"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+NON_RETAIN
+"typeCellStatus"
+
+BEGIN
+
+END_DATA_BLOCK
