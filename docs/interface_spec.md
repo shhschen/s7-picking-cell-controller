@@ -13,7 +13,7 @@ The PLC is the **client** of the vision link: it sends `REQ`, the vision system 
 
 ## 2. Telegram conventions
 
-- A telegram is **exactly 48 characters** (`Array[0..47] of Char`), ASCII only. Positions below are 0-based.
+- A telegram is **exactly 48 characters**, ASCII only, held in the PLC as `String[48]`. Positions below are 0-based.
 - **Text fields** are left-justified and padded on the right with spaces.
 - **Numeric fields** are right-justified and **zero-padded on the left**, with a fixed width. Signed fields carry a leading `+` or `-` that counts toward the width.
 - **Unused trailing positions are spaces.** A receiver ignores them.
@@ -231,16 +231,40 @@ These are choices of `SimulateRobot` (batch 3f). `HandleRobot`, written later, m
 | `injectRobotFault` | 101 to 103 sets `fault` at once and stops any motion. Other values and values given during a fault are dropped. The member is cleared when used |
 | Random draw | One number per pick, whether or not the outcome is forced, so a run repeats with the same `randomSeed` |
 
+### The PLC side of the handshake (`HandleRobot`, batch 5a)
+
+`HandleRobot` owns `RobotIf.toRobot`. The pick cycle gives it three things: a level `reqEnable`, edges `startPick` (with a pose) and `startPlace`, and the operator's `cmdReset`. It gives back one-scan pulses `pickFinished` and `placeFinished`, each with the vacuum level at that moment, and the status flags `isReady`, `isOperating`, `isBusy`, `isFault`, `needsReset`.
+
+| Rule | Behavior |
+|---|---|
+| Requests | Held until acknowledged, dropped on the acknowledgment, as in the four-way handshake above. `placeRequest` is held until `placeDone`, then dropped, and the block waits for `placeDone` to fall |
+| Pick again | After `pickDone` with the vacuum `FALSE` (a missed grasp), `startPick` sends a new `pickRequest`; no place is needed |
+| Lost item | A vacuum that falls while `placeRequest` is held is latched, and `placeFinished` reports `placeVacuumOk` = `FALSE` |
+| Enable taken away | While a move is under way or an item is held, `reqEnable` = `FALSE` makes the block abort (no fault). In rest states it only waits |
+| Fault | A robot fault latches its code (101 to 103), aborts, waits for the operator's `cmdReset`, sets `reset`, and waits for `fault` to fall |
+| Step timeout | Latches the code **200 plus the step**, aborts, waits for `cmdReset`. If the abort or the reset itself times out, the block goes straight to waiting for `cmdReset` |
+| Abort | Held until `inHome`, but not before 200 ms have passed, so that an `inHome` that is still high from before is not taken for the answer |
+
+| Step | Timeout | Code |
+|---|---|---|
+| 1 `enable` to `ready` | 2 s | 201 |
+| 2 `pickRequest` to `pickAck` | 1 s | 202 |
+| 3 `pickAck` to `pickDone` | 4 s | 203 |
+| 4 `placeRequest` to `placeDone`, and `placeDone` falling | 3 s | 204 |
+| 5 `reset` to `fault` cleared | 2 s | 205 |
+| 6 `abort` to `inHome` | 10 s | 206 |
+
+Code 209 is an unknown state value.
+
 ## 8. Transport inside the PLC
 
-`VisionLink` holds two ring buffers of telegrams, `toVision` (written by OB1) and `fromVision` (written by OB30).
+`VisionLink` holds one channel per direction, `toVision` (written by OB1) and `fromVision` (written by OB30). **A channel is a single slot**, the reduced form of the ring buffer first planned (architecture section 16).
 
 | Part | Detail |
 |---|---|
-| Slot | `typeTelegram`: `data : Array[0..47] of Char` |
-| Buffer | `slots : Array[0..7] of typeTelegram`, `head : DInt`, `tail : DInt` |
-| Producer | Writes the telegram into `slots[head]`, **then** sets `head := (head + 1) mod 8` |
-| Consumer | Reads `slots[tail]` only while `tail <> head`, **then** sets `tail := (tail + 1) mod 8` |
-| Full | If `(head + 1) mod 8 = tail`, the producer does not write; it counts an overrun in `VisionLink` and the telegram is lost, as it would be on a congested link |
+| Channel | `typeTelegramChannel`: `text : String[48]`, `sentCount : DInt`, `readCount : DInt` |
+| Sender | Only when `sentCount = readCount` (the slot is empty): writes `text`, **then** adds 1 to `sentCount`. If the slot is full it waits for the next scan |
+| Receiver | Only when `sentCount <> readCount`: reads `text`, **then** sets `readCount := sentCount` |
+| Writers | `text` and `sentCount` have the sender as their only writer, `readCount` the receiver. The two OBs therefore never write the same variable, and no locking is needed |
 
-Each index has exactly one writer, so there is no locking. Every telegram sent or received is also appended to `VisionLog` with a time stamp and a direction.
+`VisionLink` also holds the last telegram sent and the last one taken in (for the watch table), the counters `malformedTelegrams`, `staleTelegrams` and `visionTimeouts`, and `linkUp`, all written from OB1. The log of every telegram (`VisionLog`) is dropped in the reduced form.

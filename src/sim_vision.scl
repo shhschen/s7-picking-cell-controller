@@ -1,0 +1,263 @@
+FUNCTION_BLOCK "SimulateVision"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      tickMs : Int;   // time represented by one call (the OB30 interval)
+   END_VAR
+
+   VAR_OUTPUT
+      imageCount : Int;   // candidates in the stored image, for the watch table
+      isReplyPending : Bool;   // a REQ has been taken in and its RES is not sent yet
+   END_VAR
+
+   VAR
+      instRandom : "GenerateRandom";
+      statHeartbeatMs : DInt;
+      statHeartbeatPending : Bool;
+      statHeartbeatCounter : DInt;
+      statReplyPending : Bool;
+      statReplyMs : DInt;
+      statReplySeq : DInt;
+      statReplyRank : Int;
+      statImageCount : Int;
+      statCandX : Array[0..2] of Int;
+      statCandY : Array[0..2] of Int;
+      statCandZ : Array[0..2] of Int;
+      statCandRot : Array[0..2] of Int;
+      statCandScore : Array[0..2] of Int;
+   END_VAR
+
+   VAR_TEMP
+      tempTickMs : DInt;
+      tempText : String[48];
+      tempTelegram : String;
+      tempType : String[3];
+      tempSeq : DInt;
+      tempRankValue : DInt;
+      tempSeqValid : Bool;
+      tempRankValid : Bool;
+      tempSent : Bool;
+      tempI : Int;
+      tempItems : Int;
+      tempCount : Int;
+      tempLow : Bool;
+      tempDraw : Int;
+      tempScore0 : Int;
+      tempScore1 : Int;
+      tempScore2 : Int;
+      tempSwap : Int;
+      tempX : Int;
+      tempY : Int;
+      tempZ : Int;
+      tempRot : Int;
+      tempScore : Int;
+      tempMin : Int;
+      tempMax : Int;
+   END_VAR
+
+   VAR CONSTANT
+      HEARTBEAT_MS : DInt := 1000;   // LIF every second
+      SCORE_GOOD_MIN : Int := 60;
+      SCORE_GOOD_MAX : Int := 99;
+      SCORE_LOW_MIN : Int := 20;
+      SCORE_LOW_MAX : Int := 59;
+   END_VAR
+
+
+BEGIN
+   // The simulated vision system, a black box that answers the telegrams of
+   // interface_spec.md sections 3 to 6. It reads VisionLink.toVision and writes
+   // VisionLink.fromVision, and knows how many items are left in the source tote
+   // from SimInputs.sourceItemsLeft. Called from OB30 only.
+   //
+   // Time is counted in calls, not read from a clock, like the other simulators.
+   //
+   // With SimControl.visionLinkEnabled FALSE it neither reads nor sends. The REQ
+   // the PLC has put into the channel then stays there, so when the link comes back
+   // it is answered late, with a sequence number the PLC no longer waits for. The PLC
+   // must discard that answer; this is how the "late RES" rule is tested.
+
+   #tempTickMs := INT_TO_DINT(#tickMs);
+   #tempText := '';
+   #tempTelegram := '';
+   #tempType := '';
+   #tempSeq := 0;
+   #tempRankValue := 0;
+   #tempSeqValid := FALSE;
+   #tempRankValid := FALSE;
+   #tempSent := FALSE;
+   #tempI := 0;
+   #tempItems := 0;
+   #tempCount := 0;
+   #tempLow := FALSE;
+   #tempDraw := 0;
+   #tempScore0 := 0;
+   #tempScore1 := 0;
+   #tempScore2 := 0;
+   #tempSwap := 0;
+   #tempX := 0;
+   #tempY := 0;
+   #tempZ := 0;
+   #tempRot := 0;
+   #tempScore := 0;
+   #tempMin := 0;
+   #tempMax := 0;
+
+   IF NOT "SimControl".visionLinkEnabled THEN
+      // The link is cut: nothing is read or sent, and nothing is owed afterwards.
+      #statReplyPending := FALSE;
+      #statHeartbeatPending := FALSE;
+      #statHeartbeatMs := 0;
+   ELSE
+      // --- heartbeat timer ---------------------------------------------------
+      #statHeartbeatMs := #statHeartbeatMs + #tempTickMs;
+      IF #statHeartbeatMs >= #HEARTBEAT_MS THEN
+         #statHeartbeatMs := 0;
+         #statHeartbeatPending := TRUE;
+      END_IF;
+
+      // --- take in a telegram from the PLC -----------------------------------
+      IF "VisionLink".toVision.sentCount <> "VisionLink".toVision.readCount THEN
+         #tempText := "VisionLink".toVision.text;
+         "VisionLink".toVision.readCount := "VisionLink".toVision.sentCount;
+
+         #tempType := LEFT(IN := #tempText, L := 3);
+         // A LIF needs no answer. A REQ is read only if its fields are valid.
+         IF #tempType = 'REQ' THEN
+            "ParseNumber"(text := #tempText, start := 3, width := 5, isSigned := FALSE, value => #tempSeq, isValid => #tempSeqValid);
+            "ParseNumber"(text := #tempText, start := 8, width := 1, isSigned := FALSE, value => #tempRankValue, isValid => #tempRankValid);
+
+            IF #tempSeqValid AND #tempRankValid AND (#tempRankValue >= 1) AND (#tempRankValue <= 3) THEN
+               #statReplySeq := #tempSeq;
+               #statReplyRank := DINT_TO_INT(#tempRankValue);
+               #statReplyPending := TRUE;
+
+               IF #statReplyRank = 1 THEN
+                  // A fresh image. How many candidates it holds depends on the items left.
+                  #tempItems := "SimInputs".sourceItemsLeft;
+                  IF #tempItems > 3 THEN
+                     #tempCount := 3;
+                  ELSIF #tempItems < 0 THEN
+                     #tempCount := 0;
+                  ELSE
+                     #tempCount := #tempItems;
+                  END_IF;
+
+                  // Sometimes the image holds nothing although items remain.
+                  #instRandom(seed := "SimControl".randomSeed + 2, reseed := FALSE, rangeMin := 0, rangeMax := 99);
+                  IF #instRandom.pct < "SimControl".visionNoCandidateRatePct THEN
+                     #tempCount := 0;
+                  END_IF;
+
+                  // Sometimes every candidate of the image scores low.
+                  #instRandom(seed := "SimControl".randomSeed + 2, reseed := FALSE, rangeMin := 0, rangeMax := 99);
+                  #tempLow := (#instRandom.pct < "SimControl".visionLowScoreRatePct);
+                  IF #tempLow THEN
+                     #tempMin := #SCORE_LOW_MIN;
+                     #tempMax := #SCORE_LOW_MAX;
+                  ELSE
+                     #tempMin := #SCORE_GOOD_MIN;
+                     #tempMax := #SCORE_GOOD_MAX;
+                  END_IF;
+
+                  // Three scores, sorted best first.
+                  #instRandom(seed := "SimControl".randomSeed + 2, reseed := FALSE, rangeMin := #tempMin, rangeMax := #tempMax);
+                  #tempScore0 := #instRandom.inRange;
+                  #instRandom(seed := "SimControl".randomSeed + 2, reseed := FALSE, rangeMin := #tempMin, rangeMax := #tempMax);
+                  #tempScore1 := #instRandom.inRange;
+                  #instRandom(seed := "SimControl".randomSeed + 2, reseed := FALSE, rangeMin := #tempMin, rangeMax := #tempMax);
+                  #tempScore2 := #instRandom.inRange;
+                  IF #tempScore0 < #tempScore1 THEN
+                     #tempSwap := #tempScore0;
+                     #tempScore0 := #tempScore1;
+                     #tempScore1 := #tempSwap;
+                  END_IF;
+                  IF #tempScore1 < #tempScore2 THEN
+                     #tempSwap := #tempScore1;
+                     #tempScore1 := #tempScore2;
+                     #tempScore2 := #tempSwap;
+                  END_IF;
+                  IF #tempScore0 < #tempScore1 THEN
+                     #tempSwap := #tempScore0;
+                     #tempScore0 := #tempScore1;
+                     #tempScore1 := #tempSwap;
+                  END_IF;
+                  #statCandScore[0] := #tempScore0;
+                  #statCandScore[1] := #tempScore1;
+                  #statCandScore[2] := #tempScore2;
+
+                  // A random pose for each candidate: mm and 0.1 degree.
+                  FOR #tempI := 0 TO 2 DO
+                     #instRandom(seed := "SimControl".randomSeed + 2, reseed := FALSE, rangeMin := -200, rangeMax := 200);
+                     #statCandX[#tempI] := #instRandom.inRange;
+                     #instRandom(seed := "SimControl".randomSeed + 2, reseed := FALSE, rangeMin := -150, rangeMax := 150);
+                     #statCandY[#tempI] := #instRandom.inRange;
+                     #instRandom(seed := "SimControl".randomSeed + 2, reseed := FALSE, rangeMin := 100, rangeMax := 250);
+                     #statCandZ[#tempI] := #instRandom.inRange;
+                     #instRandom(seed := "SimControl".randomSeed + 2, reseed := FALSE, rangeMin := 0, rangeMax := 3599);
+                     #statCandRot[#tempI] := #instRandom.inRange;
+                  END_FOR;
+                  #statImageCount := #tempCount;
+
+                  // The reply time: a random 150 to 600 ms, plus the delay set for a test.
+                  #instRandom(seed := "SimControl".randomSeed + 2, reseed := FALSE, rangeMin := "SimControl".visionMinMs, rangeMax := "SimControl".visionMaxMs);
+                  #statReplyMs := INT_TO_DINT(#instRandom.inRange) + INT_TO_DINT("SimControl".visionExtraDelayMs);
+               ELSE
+                  // Rank 2 or 3: answered at once from the image already taken.
+                  #statReplyMs := 0;
+               END_IF;
+            END_IF;
+         END_IF;
+      END_IF;
+
+      // --- the answer: RES, once its time has come and the channel is free ------
+      IF #statReplyPending THEN
+         #statReplyMs := #statReplyMs - #tempTickMs;
+         IF (#statReplyMs <= 0) AND ("VisionLink".fromVision.sentCount = "VisionLink".fromVision.readCount) THEN
+            IF #statReplyRank <= #statImageCount THEN
+               #tempI := #statReplyRank - 1;
+               #tempX := #statCandX[#tempI];
+               #tempY := #statCandY[#tempI];
+               #tempZ := #statCandZ[#tempI];
+               #tempRot := #statCandRot[#tempI];
+               #tempScore := #statCandScore[#tempI];
+            ELSE
+               // No candidate for this request: every candidate field is zero.
+               #tempX := 0;
+               #tempY := 0;
+               #tempZ := 0;
+               #tempRot := 0;
+               #tempScore := 0;
+            END_IF;
+            "BuildRes"(sequence := #statReplySeq,
+                       candidateCount := #statImageCount,
+                       rank := #statReplyRank,
+                       x := #tempX,
+                       y := #tempY,
+                       z := #tempZ,
+                       rotation := #tempRot,
+                       score := #tempScore,
+                       telegram => #tempTelegram);
+            "VisionLink".fromVision.text := #tempTelegram;
+            "VisionLink".fromVision.sentCount := "VisionLink".fromVision.sentCount + 1;
+            #statReplyPending := FALSE;
+            #tempSent := TRUE;
+         END_IF;
+      END_IF;
+
+      // --- the heartbeat: LIF, when the channel is still free this call ---------
+      IF #statHeartbeatPending AND (NOT #tempSent) AND ("VisionLink".fromVision.sentCount = "VisionLink".fromVision.readCount) THEN
+         #statHeartbeatCounter := #statHeartbeatCounter + 1;
+         IF #statHeartbeatCounter > 99999 THEN
+            #statHeartbeatCounter := 1;
+         END_IF;
+         "BuildLif"(lifNumber := #statHeartbeatCounter, telegram => #tempTelegram);
+         "VisionLink".fromVision.text := #tempTelegram;
+         "VisionLink".fromVision.sentCount := "VisionLink".fromVision.sentCount + 1;
+         #statHeartbeatPending := FALSE;
+      END_IF;
+   END_IF;
+
+   #imageCount := #statImageCount;
+   #isReplyPending := #statReplyPending;
+END_FUNCTION_BLOCK

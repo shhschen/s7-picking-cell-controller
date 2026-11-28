@@ -1,0 +1,290 @@
+FUNCTION "PadText" : Void
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      text : String;   // any text
+      width : Int;   // 1 to 100
+   END_VAR
+
+   VAR_OUTPUT
+      paddedText : String;   // text cut or padded with spaces on the right to exactly width characters
+   END_VAR
+
+   VAR_TEMP
+      tempI : Int;
+      tempWidth : Int;
+   END_VAR
+
+
+BEGIN
+   // Left-justified text field of a fixed width, as the telegram text fields are.
+
+   #tempI := 0;
+   #tempWidth := #width;
+   IF #tempWidth < 1 THEN
+      #tempWidth := 1;
+   END_IF;
+   IF #tempWidth > 100 THEN
+      #tempWidth := 100;
+   END_IF;
+
+   #paddedText := LEFT(IN := #text, L := #tempWidth);
+   FOR #tempI := LEN(#paddedText) + 1 TO #tempWidth DO
+      #paddedText := CONCAT(IN1 := #paddedText, IN2 := ' ');
+   END_FOR;
+END_FUNCTION
+
+
+FUNCTION "FormatSigned" : Void
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      value : DInt;
+      width : Int;   // 2 to 10, the sign included
+   END_VAR
+
+   VAR_OUTPUT
+      signedText : String;   // + or -, then zero-padded digits, width characters in all
+   END_VAR
+
+   VAR_TEMP
+      tempDigits : String[10];
+      tempWidth : Int;
+   END_VAR
+
+
+BEGIN
+   // A signed numeric field of a telegram, for example +0123 or -0045.
+
+   #tempDigits := '';
+   #tempWidth := #width;
+   IF #tempWidth < 2 THEN
+      #tempWidth := 2;
+   END_IF;
+   IF #tempWidth > 10 THEN
+      #tempWidth := 10;
+   END_IF;
+
+   "FormatDigits"(value := #value, width := #tempWidth - 1, digitsText => #tempDigits);
+
+   IF #value < 0 THEN
+      #signedText := CONCAT(IN1 := '-', IN2 := #tempDigits);
+   ELSE
+      #signedText := CONCAT(IN1 := '+', IN2 := #tempDigits);
+   END_IF;
+END_FUNCTION
+
+
+FUNCTION "ParseNumber" : Void
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      text : String;   // the telegram
+      start : Int;   // 0-based position of the field, as in interface_spec.md
+      width : Int;   // field width, the sign included
+      isSigned : Bool;   // TRUE: the first character must be + or -
+   END_VAR
+
+   VAR_OUTPUT
+      value : DInt;   // 0 when the field is not valid
+      isValid : Bool;   // FALSE: the field lies outside the text or holds a character that is not a digit
+   END_VAR
+
+   VAR_TEMP
+      tempI : Int;
+      tempLast : Int;
+      tempFirst : Int;
+      tempDigitCount : Int;
+      tempPos : Int;
+      tempChar : String[1];
+      tempIsNegative : Bool;
+   END_VAR
+
+
+BEGIN
+   // Reads one numeric field. Anything but digits (and the sign of a signed field) makes
+   // the field invalid, which the caller counts as a malformed telegram.
+
+   #value := 0;
+   #isValid := TRUE;
+   #tempIsNegative := FALSE;
+   #tempChar := '';
+   #tempPos := 0;
+   #tempI := 0;
+   #tempLast := 0;
+   #tempFirst := #start + 1;
+   #tempDigitCount := #width;
+
+   IF (#start < 0) OR (#width < 1) OR ((#start + #width) > LEN(#text)) THEN
+      #isValid := FALSE;
+   END_IF;
+
+   IF #isValid AND #isSigned THEN
+      #tempChar := MID(IN := #text, L := 1, P := #tempFirst);
+      IF #tempChar = '-' THEN
+         #tempIsNegative := TRUE;
+      ELSIF #tempChar <> '+' THEN
+         #isValid := FALSE;
+      END_IF;
+      #tempFirst := #tempFirst + 1;
+      #tempDigitCount := #width - 1;
+   END_IF;
+
+   IF #isValid THEN
+      #tempLast := #tempDigitCount - 1;
+      FOR #tempI := 0 TO #tempLast DO
+         #tempChar := MID(IN := #text, L := 1, P := #tempFirst + #tempI);
+         #tempPos := FIND(IN1 := '0123456789', IN2 := #tempChar);
+         IF #tempPos = 0 THEN
+            #isValid := FALSE;
+         ELSE
+            #value := (#value * 10) + INT_TO_DINT(#tempPos - 1);
+         END_IF;
+      END_FOR;
+   END_IF;
+
+   IF NOT #isValid THEN
+      #value := 0;
+   ELSIF #tempIsNegative THEN
+      #value := 0 - #value;
+   END_IF;
+END_FUNCTION
+
+
+FUNCTION "BuildReq" : Void
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      sequence : DInt;   // 1 to 99999
+      rank : Int;   // 1, 2 or 3
+      toteId : String;
+      productId : String;
+   END_VAR
+
+   VAR_OUTPUT
+      telegram : String;   // 48 characters
+   END_VAR
+
+   VAR_TEMP
+      tempSeq : String[10];
+      tempRank : String[10];
+      tempTote : String;
+      tempProduct : String;
+      tempText : String;
+   END_VAR
+
+
+BEGIN
+   // REQ: type, sequence, rank, source tote ID, product ID, filler (interface_spec.md section 3).
+
+   #tempSeq := '';
+   #tempRank := '';
+   #tempTote := '';
+   #tempProduct := '';
+   #tempText := '';
+
+   "FormatDigits"(value := #sequence, width := 5, digitsText => #tempSeq);
+   "FormatDigits"(value := INT_TO_DINT(#rank), width := 1, digitsText => #tempRank);
+   "PadText"(text := #toteId, width := 10, paddedText => #tempTote);
+   "PadText"(text := #productId, width := 12, paddedText => #tempProduct);
+
+   #tempText := CONCAT(IN1 := 'REQ', IN2 := #tempSeq);
+   #tempText := CONCAT(IN1 := #tempText, IN2 := #tempRank);
+   #tempText := CONCAT(IN1 := #tempText, IN2 := #tempTote);
+   #tempText := CONCAT(IN1 := #tempText, IN2 := #tempProduct);
+   "PadText"(text := #tempText, width := 48, paddedText => #telegram);
+END_FUNCTION
+
+
+FUNCTION "BuildLif" : Void
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      lifNumber : DInt;   // 1 to 99999
+   END_VAR
+
+   VAR_OUTPUT
+      telegram : String;   // 48 characters
+   END_VAR
+
+   VAR_TEMP
+      tempCounter : String[10];
+      tempText : String;
+   END_VAR
+
+
+BEGIN
+   // LIF, the heartbeat (interface_spec.md section 5).
+
+   #tempCounter := '';
+   #tempText := '';
+   "FormatDigits"(value := #lifNumber, width := 5, digitsText => #tempCounter);
+   #tempText := CONCAT(IN1 := 'LIF', IN2 := #tempCounter);
+   "PadText"(text := #tempText, width := 48, paddedText => #telegram);
+END_FUNCTION
+
+
+FUNCTION "BuildRes" : Void
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      sequence : DInt;   // the sequence number of the REQ it answers
+      candidateCount : Int;   // 0 to 3
+      rank : Int;   // the rank of the candidate returned
+      x : Int;   // mm
+      y : Int;   // mm
+      z : Int;   // mm
+      rotation : Int;   // 0.1 degree, 0 to 3599
+      score : Int;   // 0 to 100
+   END_VAR
+
+   VAR_OUTPUT
+      telegram : String;   // 48 characters
+   END_VAR
+
+   VAR_TEMP
+      tempSeq : String[10];
+      tempCount : String[10];
+      tempRank : String[10];
+      tempRotation : String[10];
+      tempScore : String[10];
+      tempX : String;
+      tempY : String;
+      tempZ : String;
+      tempText : String;
+   END_VAR
+
+
+BEGIN
+   // RES: type, sequence, count, rank, x, y, z, rotation, score, filler
+   // (interface_spec.md section 4).
+
+   #tempSeq := '';
+   #tempCount := '';
+   #tempRank := '';
+   #tempRotation := '';
+   #tempScore := '';
+   #tempX := '';
+   #tempY := '';
+   #tempZ := '';
+   #tempText := '';
+
+   "FormatDigits"(value := #sequence, width := 5, digitsText => #tempSeq);
+   "FormatDigits"(value := INT_TO_DINT(#candidateCount), width := 1, digitsText => #tempCount);
+   "FormatDigits"(value := INT_TO_DINT(#rank), width := 1, digitsText => #tempRank);
+   "FormatDigits"(value := INT_TO_DINT(#rotation), width := 4, digitsText => #tempRotation);
+   "FormatDigits"(value := INT_TO_DINT(#score), width := 3, digitsText => #tempScore);
+   "FormatSigned"(value := INT_TO_DINT(#x), width := 5, signedText => #tempX);
+   "FormatSigned"(value := INT_TO_DINT(#y), width := 5, signedText => #tempY);
+   "FormatSigned"(value := INT_TO_DINT(#z), width := 5, signedText => #tempZ);
+
+   #tempText := CONCAT(IN1 := 'RES', IN2 := #tempSeq);
+   #tempText := CONCAT(IN1 := #tempText, IN2 := #tempCount);
+   #tempText := CONCAT(IN1 := #tempText, IN2 := #tempRank);
+   #tempText := CONCAT(IN1 := #tempText, IN2 := #tempX);
+   #tempText := CONCAT(IN1 := #tempText, IN2 := #tempY);
+   #tempText := CONCAT(IN1 := #tempText, IN2 := #tempZ);
+   #tempText := CONCAT(IN1 := #tempText, IN2 := #tempRotation);
+   #tempText := CONCAT(IN1 := #tempText, IN2 := #tempScore);
+   "PadText"(text := #tempText, width := 48, paddedText => #telegram);
+END_FUNCTION

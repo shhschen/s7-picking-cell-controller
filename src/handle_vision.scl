@@ -1,0 +1,253 @@
+FUNCTION_BLOCK "HandleVision"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      reqCandidate : Bool;   // a rising edge starts one request; hold it until resultReady, timedOut or isBusy falls
+      reqRank : Int;   // 1 fresh image, 2 or 3 the next best of the image already taken
+      toteId : String[10];   // source tote ID for the REQ
+      productId : String[12];   // product ID for the REQ
+   END_VAR
+
+   VAR_OUTPUT
+      isReady : Bool;   // the link is up and no request is open
+      isBusy : Bool;   // a request is open
+      linkUp : Bool;   // a LIF arrived within the last 3 s
+      resultReady : Bool;   // TRUE for one scan: an accepted RES has arrived
+      resultValid : Bool;   // with resultReady: the candidate exists and scores 60 or more
+      timedOut : Bool;   // TRUE for one scan: no accepted RES in 1 s, or the link failed while waiting
+      candCount : Int;   // candidates in the image
+      candX : Int;   // mm
+      candY : Int;   // mm
+      candZ : Int;   // mm
+      candRot : Int;   // 0.1 degree
+      candScore : Int;   // 0 to 100
+   END_VAR
+
+   VAR
+      instReqEdge : R_TRIG;
+      instReplyTimer : TON_TIME;
+      instHeartbeatTimer : TON_TIME;
+      instLinkTimer : TON_TIME;
+      statState : Int;
+      statSequence : DInt;
+      statRank : Int;
+      statRequestText : String[48];
+      statHeartbeatCounter : DInt;
+      statHeartbeatPending : Bool;
+      statLinkUp : Bool;
+   END_VAR
+
+   VAR_TEMP
+      tempText : String[48];
+      tempTelegram : String;
+      tempType : String[3];
+      tempLifReceived : Bool;
+      tempSent : Bool;
+      tempAllValid : Bool;
+      tempValid : Bool;
+      tempSeq : DInt;
+      tempCount : DInt;
+      tempRank : DInt;
+      tempX : DInt;
+      tempY : DInt;
+      tempZ : DInt;
+      tempRot : DInt;
+      tempScore : DInt;
+   END_VAR
+
+   VAR CONSTANT
+      VS_IDLE : Int := 0;
+      VS_SENDING : Int := 10;   // the REQ is built and waits for a free channel
+      VS_WAIT_RES : Int := 20;   // the REQ is sent, the answer is awaited
+      REPLY_TIMEOUT : Time := T#1s;
+      HEARTBEAT_PERIOD : Time := T#1s;
+      LINK_TIMEOUT : Time := T#3s;
+      SCORE_MIN : Int := 60;   // a candidate needs this score to be used
+   END_VAR
+
+
+BEGIN
+   // The PLC side of the vision link (interface_spec.md sections 3 to 6): builds the REQ,
+   // checks and parses the RES, times out after 1 s, sends the heartbeat and keeps the
+   // link status. Called from OB1 on every scan.
+   //
+   // One request at a time. An answer is accepted only if its sequence number and its
+   // rank match the open request. Anything else is discarded and counted.
+
+   #tempText := '';
+   #tempTelegram := '';
+   #tempType := '';
+   #tempLifReceived := FALSE;
+   #tempSent := FALSE;
+   #tempAllValid := FALSE;
+   #tempValid := FALSE;
+   #tempSeq := 0;
+   #tempCount := 0;
+   #tempRank := 0;
+   #tempX := 0;
+   #tempY := 0;
+   #tempZ := 0;
+   #tempRot := 0;
+   #tempScore := 0;
+
+   // The pulses last one scan.
+   #resultReady := FALSE;
+   #resultValid := FALSE;
+   #timedOut := FALSE;
+
+   // Timers and the edge detector are called on every scan, outside any CASE.
+   #instReqEdge(CLK := #reqCandidate);
+   #instHeartbeatTimer(IN := NOT #instHeartbeatTimer.Q, PT := #HEARTBEAT_PERIOD);
+   IF #instHeartbeatTimer.Q THEN
+      #statHeartbeatPending := TRUE;
+   END_IF;
+
+   // --- take in a telegram from the vision system --------------------------------
+   IF "VisionLink".fromVision.sentCount <> "VisionLink".fromVision.readCount THEN
+      #tempText := "VisionLink".fromVision.text;
+      "VisionLink".fromVision.readCount := "VisionLink".fromVision.sentCount;
+      "VisionLink".lastReceived := #tempText;
+      #tempType := LEFT(IN := #tempText, L := 3);
+
+      IF #tempType = 'LIF' THEN
+         "ParseNumber"(text := #tempText, start := 3, width := 5, isSigned := FALSE, value => #tempSeq, isValid => #tempValid);
+         IF #tempValid THEN
+            #tempLifReceived := TRUE;
+         ELSE
+            "VisionLink".malformedTelegrams := "VisionLink".malformedTelegrams + 1;
+         END_IF;
+
+      ELSIF #tempType = 'RES' THEN
+         // Every numeric field must be made of digits, or the telegram is malformed.
+         #tempAllValid := TRUE;
+         "ParseNumber"(text := #tempText, start := 3, width := 5, isSigned := FALSE, value => #tempSeq, isValid => #tempValid);
+         #tempAllValid := #tempAllValid AND #tempValid;
+         "ParseNumber"(text := #tempText, start := 8, width := 1, isSigned := FALSE, value => #tempCount, isValid => #tempValid);
+         #tempAllValid := #tempAllValid AND #tempValid;
+         "ParseNumber"(text := #tempText, start := 9, width := 1, isSigned := FALSE, value => #tempRank, isValid => #tempValid);
+         #tempAllValid := #tempAllValid AND #tempValid;
+         "ParseNumber"(text := #tempText, start := 10, width := 5, isSigned := TRUE, value => #tempX, isValid => #tempValid);
+         #tempAllValid := #tempAllValid AND #tempValid;
+         "ParseNumber"(text := #tempText, start := 15, width := 5, isSigned := TRUE, value => #tempY, isValid => #tempValid);
+         #tempAllValid := #tempAllValid AND #tempValid;
+         "ParseNumber"(text := #tempText, start := 20, width := 5, isSigned := TRUE, value => #tempZ, isValid => #tempValid);
+         #tempAllValid := #tempAllValid AND #tempValid;
+         "ParseNumber"(text := #tempText, start := 25, width := 4, isSigned := FALSE, value => #tempRot, isValid => #tempValid);
+         #tempAllValid := #tempAllValid AND #tempValid;
+         "ParseNumber"(text := #tempText, start := 29, width := 3, isSigned := FALSE, value => #tempScore, isValid => #tempValid);
+         #tempAllValid := #tempAllValid AND #tempValid;
+         IF (#tempCount > 3) OR (#tempRank < 1) OR (#tempRank > 3) OR (#tempScore > 100) THEN
+            #tempAllValid := FALSE;
+         END_IF;
+
+         IF NOT #tempAllValid THEN
+            "VisionLink".malformedTelegrams := "VisionLink".malformedTelegrams + 1;
+         ELSIF (#statState = #VS_WAIT_RES) AND (#tempSeq = #statSequence) AND (DINT_TO_INT(#tempRank) = #statRank) THEN
+            // The answer to the open request.
+            #candCount := DINT_TO_INT(#tempCount);
+            #candX := DINT_TO_INT(#tempX);
+            #candY := DINT_TO_INT(#tempY);
+            #candZ := DINT_TO_INT(#tempZ);
+            #candRot := DINT_TO_INT(#tempRot);
+            #candScore := DINT_TO_INT(#tempScore);
+            #resultReady := TRUE;
+            #resultValid := (#candCount >= #statRank) AND (#candScore >= #SCORE_MIN);
+            #statState := #VS_IDLE;
+         ELSE
+            // Wrong sequence or rank, or no request open: a late or foreign answer.
+            "VisionLink".staleTelegrams := "VisionLink".staleTelegrams + 1;
+         END_IF;
+
+      ELSE
+         "VisionLink".malformedTelegrams := "VisionLink".malformedTelegrams + 1;
+      END_IF;
+   END_IF;
+
+   // --- link status: 3 s without a LIF means the link is down -----------------------
+   #instLinkTimer(IN := NOT #tempLifReceived, PT := #LINK_TIMEOUT);
+   IF #tempLifReceived THEN
+      #statLinkUp := TRUE;
+   ELSIF #instLinkTimer.Q THEN
+      #statLinkUp := FALSE;
+   END_IF;
+
+   // A request that is open when the link fails is abandoned.
+   IF (NOT #statLinkUp) AND (#statState <> #VS_IDLE) THEN
+      #statState := #VS_IDLE;
+      #timedOut := TRUE;
+   END_IF;
+
+   // --- start a request ---------------------------------------------------------
+   IF #instReqEdge.Q AND (#statState = #VS_IDLE) AND #statLinkUp THEN
+      #statSequence := #statSequence + 1;
+      IF #statSequence > 99999 THEN
+         #statSequence := 1;
+      END_IF;
+      #statRank := #reqRank;
+      IF #statRank < 1 THEN
+         #statRank := 1;
+      END_IF;
+      IF #statRank > 3 THEN
+         #statRank := 3;
+      END_IF;
+      "BuildReq"(sequence := #statSequence,
+                 rank := #statRank,
+                 toteId := #toteId,
+                 productId := #productId,
+                 telegram => #tempTelegram);
+      #statRequestText := #tempTelegram;
+      #statState := #VS_SENDING;
+   END_IF;
+
+   // The 1 s of the answer time counts from the moment the request is built.
+   #instReplyTimer(IN := (#statState = #VS_SENDING) OR (#statState = #VS_WAIT_RES), PT := #REPLY_TIMEOUT);
+
+   CASE #statState OF
+      #VS_IDLE:
+         // No request is open: nothing to send and nothing to time.
+         #statRequestText := '';
+
+      #VS_SENDING:
+         IF #instReplyTimer.Q THEN
+            // The channel never freed up.
+            "VisionLink".visionTimeouts := "VisionLink".visionTimeouts + 1;
+            #timedOut := TRUE;
+            #statState := #VS_IDLE;
+         ELSIF "VisionLink".toVision.sentCount = "VisionLink".toVision.readCount THEN
+            "VisionLink".toVision.text := #statRequestText;
+            "VisionLink".toVision.sentCount := "VisionLink".toVision.sentCount + 1;
+            "VisionLink".lastSent := #statRequestText;
+            #tempSent := TRUE;
+            #statState := #VS_WAIT_RES;
+         END_IF;
+
+      #VS_WAIT_RES:
+         IF #instReplyTimer.Q THEN
+            "VisionLink".visionTimeouts := "VisionLink".visionTimeouts + 1;
+            #timedOut := TRUE;
+            #statState := #VS_IDLE;
+         END_IF;
+
+      ELSE
+         #statState := #VS_IDLE;
+   END_CASE;
+
+   // --- the heartbeat: LIF, when the channel is free and no REQ went out this scan ---
+   IF #statHeartbeatPending AND (NOT #tempSent) AND ("VisionLink".toVision.sentCount = "VisionLink".toVision.readCount) THEN
+      #statHeartbeatCounter := #statHeartbeatCounter + 1;
+      IF #statHeartbeatCounter > 99999 THEN
+         #statHeartbeatCounter := 1;
+      END_IF;
+      "BuildLif"(lifNumber := #statHeartbeatCounter, telegram => #tempTelegram);
+      "VisionLink".toVision.text := #tempTelegram;
+      "VisionLink".toVision.sentCount := "VisionLink".toVision.sentCount + 1;
+      "VisionLink".lastSent := #tempTelegram;
+      #statHeartbeatPending := FALSE;
+   END_IF;
+
+   // --- outputs -----------------------------------------------------------------
+   "VisionLink".linkUp := #statLinkUp;
+   #linkUp := #statLinkUp;
+   #isBusy := (#statState <> #VS_IDLE);
+   #isReady := #statLinkUp AND (#statState = #VS_IDLE);
+END_FUNCTION_BLOCK

@@ -1,0 +1,256 @@
+FUNCTION_BLOCK "RunPickCycle"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      start : Bool;   // a rising edge starts one pick cycle, from IDLE
+      ack : Bool;   // the caller has read the result: DONE returns to IDLE
+      reqRank : Int;   // 1 a fresh image, 2 or 3 the next best candidate of the image already taken
+      unitWeightG : DInt;   // weight of one item
+      scaleG : DInt;   // the order-tote scale, grams, filtered
+      // from HandleVision
+      vIsReady : Bool;
+      vIsBusy : Bool;
+      vResultReady : Bool;
+      vResultValid : Bool;
+      vTimedOut : Bool;
+      vCount : Int;
+      vX : Int;
+      vY : Int;
+      vZ : Int;
+      vRot : Int;
+      vScore : Int;
+      // from HandleRobot
+      rIsReady : Bool;
+      rIsOperating : Bool;
+      rIsFault : Bool;
+      rPickFinished : Bool;
+      rPickVacuumOk : Bool;
+      rPlaceFinished : Bool;
+      rPlaceVacuumOk : Bool;
+   END_VAR
+
+   VAR_OUTPUT
+      isActive : Bool;   // a cycle is under way
+      isDone : Bool;   // the cycle has ended: read cycleResult, then set ack
+      cycleResult : Int;   // PR_ code of the last cycle, held until the next one starts
+      // to HandleVision
+      visionReq : Bool;
+      visionRank : Int;
+      // to HandleRobot
+      robotStartPick : Bool;   // TRUE for one scan
+      robotStartPlace : Bool;   // TRUE for one scan
+      pickX : Int;
+      pickY : Int;
+      pickZ : Int;
+      pickRot : Int;
+      // for the status and the watch table
+      candScore : Int;
+      weightRiseG : DInt;
+      weightClass : Int;
+      stateOut : Int;
+   END_VAR
+
+   VAR
+      instStartEdge : R_TRIG;
+      instSettleTimer : TON_TIME;
+      instVisionGuard : TON_TIME;
+      instRobotGuard : TON_TIME;
+      statState : Int;
+      statRank : Int;
+      statBaselineG : DInt;
+   END_VAR
+
+   VAR_TEMP
+      tempEnd : Int;
+      tempClass : Int;
+      tempRise : DInt;
+   END_VAR
+
+   VAR CONSTANT
+      PC_IDLE : Int := 0;
+      PC_REQUEST_VISION : Int := 10;   // wait for a free vision link, then ask
+      PC_WAIT_VISION : Int := 20;
+      PC_SEND_PICK : Int := 30;
+      PC_WAIT_PICK : Int := 40;
+      PC_SEND_PLACE : Int := 50;
+      PC_WAIT_PLACE : Int := 60;
+      PC_SETTLE : Int := 70;   // the scale settles before it is read
+      PC_DONE : Int := 90;
+      PR_NONE : Int := 0;   // result codes; ExecuteOrder uses the same numbers
+      PR_PICKED : Int := 1;
+      PR_MISSED : Int := 2;
+      PR_DROPPED : Int := 3;
+      PR_DOUBLE : Int := 4;
+      PR_NO_CANDIDATE : Int := 5;
+      PR_VISION_FAULT : Int := 6;
+      PR_ROBOT_FAULT : Int := 7;
+      PR_WEIGHT_MISMATCH : Int := 8;
+      PR_ABORTED : Int := 9;   // the robot was stopped without a fault (enable dropped)
+      WC_UNCHANGED : Int := 0;   // the classes of ClassifyWeight
+      WC_ONE_ITEM : Int := 1;
+      WC_TWO_ITEMS : Int := 2;
+      SETTLE_TIME : Time := T#500ms;
+      VISION_GUARD_TIME : Time := T#3s;   // HandleVision times out after 1 s; this only catches a lost pulse
+      ROBOT_GUARD_TIME : Time := T#8s;   // HandleRobot times each step out; this only catches a lost edge
+   END_VAR
+
+
+BEGIN
+   // One pick cycle (architecture.md section 7): vision, pick, vacuum check, place,
+   // vacuum check, weight check. It does not decide what to do with the result; the
+   // caller (ExecuteOrder) reads `cycleResult` when `isDone` is set, then sets `ack`.
+   //
+   // It talks to HandleVision and HandleRobot only through its inputs and outputs, and
+   // ControlCell wires them. Their pulses last one scan and are read before they clear.
+   //
+   // Differences from the state diagram of the architecture: the evaluation of the
+   // vision answer is part of WAIT_VISION, and the weight check is part of SETTLE.
+
+   #tempEnd := #PR_NONE;
+   #tempClass := 0;
+   #tempRise := 0;
+
+   #instStartEdge(CLK := #start);
+   #instSettleTimer(IN := (#statState = #PC_SETTLE), PT := #SETTLE_TIME);
+   #instVisionGuard(IN := (#statState = #PC_WAIT_VISION), PT := #VISION_GUARD_TIME);
+   #instRobotGuard(IN := (#statState = #PC_WAIT_PICK) OR (#statState = #PC_WAIT_PLACE), PT := #ROBOT_GUARD_TIME);
+
+   // The requests last one scan, or are repeated while their state lasts.
+   #visionReq := FALSE;
+   #robotStartPick := FALSE;
+   #robotStartPlace := FALSE;
+
+   CASE #statState OF
+      #PC_IDLE:
+         IF #instStartEdge.Q THEN
+            #statRank := #reqRank;
+            IF #statRank < 1 THEN
+               #statRank := 1;
+            END_IF;
+            IF #statRank > 3 THEN
+               #statRank := 3;
+            END_IF;
+            #cycleResult := #PR_NONE;
+            #candScore := 0;
+            #weightRiseG := 0;
+            #weightClass := 0;
+            #statState := #PC_REQUEST_VISION;
+         END_IF;
+
+      #PC_REQUEST_VISION:
+         // The REQ is built on a rising edge when the link is up and no request is open.
+         IF #vIsBusy THEN
+            #statState := #PC_WAIT_VISION;
+         ELSIF #vIsReady THEN
+            #visionReq := TRUE;
+         ELSE
+            // The link is down: no request can be sent.
+            #tempEnd := #PR_VISION_FAULT;
+         END_IF;
+
+      #PC_WAIT_VISION:
+         IF #vResultReady THEN
+            #candScore := #vScore;
+            IF #vResultValid THEN
+               #pickX := #vX;
+               #pickY := #vY;
+               #pickZ := #vZ;
+               #pickRot := #vRot;
+               #statState := #PC_SEND_PICK;
+            ELSE
+               // No candidate, or one that scores under 60.
+               #tempEnd := #PR_NO_CANDIDATE;
+            END_IF;
+         ELSIF #vTimedOut OR #instVisionGuard.Q THEN
+            #tempEnd := #PR_VISION_FAULT;
+         END_IF;
+
+      #PC_SEND_PICK:
+         IF #rIsFault THEN
+            #tempEnd := #PR_ROBOT_FAULT;
+         ELSIF NOT #rIsOperating THEN
+            #tempEnd := #PR_ABORTED;
+         ELSIF #rIsReady THEN
+            // The scale is read before the item is moved, to see how much it rises.
+            #statBaselineG := #scaleG;
+            #robotStartPick := TRUE;
+            #statState := #PC_WAIT_PICK;
+         ELSE
+            #tempEnd := #PR_ABORTED;
+         END_IF;
+
+      #PC_WAIT_PICK:
+         IF #rPickFinished THEN
+            IF #rPickVacuumOk THEN
+               #statState := #PC_SEND_PLACE;
+            ELSE
+               #tempEnd := #PR_MISSED;
+            END_IF;
+         ELSIF #rIsFault THEN
+            #tempEnd := #PR_ROBOT_FAULT;
+         ELSIF (NOT #rIsOperating) OR #instRobotGuard.Q THEN
+            #tempEnd := #PR_ABORTED;
+         END_IF;
+
+      #PC_SEND_PLACE:
+         IF #rIsFault THEN
+            #tempEnd := #PR_ROBOT_FAULT;
+         ELSIF NOT #rIsOperating THEN
+            #tempEnd := #PR_ABORTED;
+         ELSE
+            #robotStartPlace := TRUE;
+            #statState := #PC_WAIT_PLACE;
+         END_IF;
+
+      #PC_WAIT_PLACE:
+         IF #rPlaceFinished THEN
+            IF #rPlaceVacuumOk THEN
+               #statState := #PC_SETTLE;
+            ELSE
+               #tempEnd := #PR_DROPPED;
+            END_IF;
+         ELSIF #rIsFault THEN
+            #tempEnd := #PR_ROBOT_FAULT;
+         ELSIF (NOT #rIsOperating) OR #instRobotGuard.Q THEN
+            #tempEnd := #PR_ABORTED;
+         END_IF;
+
+      #PC_SETTLE:
+         IF #instSettleTimer.Q THEN
+            #tempRise := #scaleG - #statBaselineG;
+            #weightRiseG := #tempRise;
+            "ClassifyWeight"(riseG := #tempRise, unitWeightG := #unitWeightG, weightClass => #tempClass);
+            #weightClass := #tempClass;
+            IF #tempClass = #WC_ONE_ITEM THEN
+               #tempEnd := #PR_PICKED;
+            ELSIF #tempClass = #WC_TWO_ITEMS THEN
+               #tempEnd := #PR_DOUBLE;
+            ELSIF #tempClass = #WC_UNCHANGED THEN
+               // The vacuum was fine but nothing arrived in the order tote.
+               #tempEnd := #PR_DROPPED;
+            ELSE
+               #tempEnd := #PR_WEIGHT_MISMATCH;
+            END_IF;
+         END_IF;
+
+      #PC_DONE:
+         IF #ack THEN
+            #statState := #PC_IDLE;
+         END_IF;
+
+      ELSE
+         // An unknown state value.
+         #tempEnd := #PR_ROBOT_FAULT;
+   END_CASE;
+
+   // One place ends the cycle, whichever branch asked for it.
+   IF #tempEnd <> #PR_NONE THEN
+      #cycleResult := #tempEnd;
+      #statState := #PC_DONE;
+   END_IF;
+
+   #visionRank := #statRank;
+   #isActive := (#statState <> #PC_IDLE) AND (#statState <> #PC_DONE);
+   #isDone := (#statState = #PC_DONE);
+   #stateOut := #statState;
+END_FUNCTION_BLOCK

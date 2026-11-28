@@ -1,0 +1,76 @@
+ORGANIZATION_BLOCK "DiagnosticError"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+
+BEGIN
+   "WriteFaultLog"(logSource := 82,
+                   logCode := 0,
+                   logDetail := 0);
+END_ORGANIZATION_BLOCK
+
+ORGANIZATION_BLOCK "MainCycle"
+TITLE = "Main Program Sweep (Cycle)"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+
+BEGIN
+   // The main cycle: read the field, decide, write the field. The order matters.
+   "InstMapInputs"();
+   "InstControlCell"();
+   "MapOutputs"();
+END_ORGANIZATION_BLOCK
+
+ORGANIZATION_BLOCK "PlantSimulation"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+
+BEGIN
+   // The plant simulation only. The control logic is in OB1 and does not run here.
+   // SimulateRobot and SimulateVision are added to this list when they exist.
+   "InstSimulatePlant"(tickMs := "OB30_INTERVAL_MS");
+   "InstSimulateRobot"(tickMs := "OB30_INTERVAL_MS");
+END_ORGANIZATION_BLOCK
+
+ORGANIZATION_BLOCK "ProgrammingError"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+
+BEGIN
+   "WriteFaultLog"(logSource := 121,
+                   logCode := 0,
+                   logDetail := 0);
+END_ORGANIZATION_BLOCK
+
+ORGANIZATION_BLOCK "RackError"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+
+BEGIN
+   "WriteFaultLog"(logSource := 86,
+                   logCode := 0,
+                   logDetail := 0);
+END_ORGANIZATION_BLOCK
+
+ORGANIZATION_BLOCK "Startup"
+TITLE = "Complete Restart"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+
+BEGIN
+   // Warm restart. The non-retentive data (the instance DBs, CellIn, CellOut, the logs)
+   // went back to its start values before this OB runs, so every state machine
+   // starts in its first state. The first record of every run is this one.
+   "WriteFaultLog"(logSource := 100,
+                   logCode := 0,
+                   logDetail := 0);
+END_ORGANIZATION_BLOCK
+
+ORGANIZATION_BLOCK "TimeError"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+
+BEGIN
+   "WriteFaultLog"(logSource := 80,
+                   logCode := 0,
+                   logDetail := 0);
+END_ORGANIZATION_BLOCK

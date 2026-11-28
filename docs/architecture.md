@@ -11,8 +11,7 @@
 | CPU | S7-1500, CPU 1516-3 PN/DP, article number 6ES7 516-3AP03-0AB0, firmware V4.1 |
 | Repository name | `s7-picking-cell-controller` |
 | Hosting | A personal GitHub account |
-| TIA Portal project files | Kept **outside** this repository (the project is binary and cannot be diffed). Block sources are exported as text into `src/`; the `.zap` archive goes on each release |
-| Python tools | Their own virtual environment under `tools/`, not committed |
+| TIA Portal project files | The working project is kept outside this repository (it is binary and cannot be diffed). Block sources are exported as text into `src/`. The finished project is added to the repository as a `.zap21` archive after it has been run in S7-PLCSIM |
 | Vision link | **Decided 2026-11-21: the vision simulator runs as an FB inside the PLC** and exchanges the same 48-character telegrams through a DB. A TCP version with an external Python program is not planned; it would be reconsidered only if S7-PLCSIM turns out to reach external programs and there is time left |
 
 The exact TIA Portal V21 update and S7-PLCSIM build will be added here once both are installed.
@@ -179,7 +178,22 @@ stateDiagram-v2
   DONE --> IDLE : result read by ExecuteOrder
 ```
 
-A robot fault or a robot step timeout in any state also goes to `DONE` with result `ROBOT_FAULT`. Result codes: `PR_NONE`, `PR_PICKED`, `PR_MISSED`, `PR_DROPPED`, `PR_DOUBLE`, `PR_NO_CANDIDATE`, `PR_VISION_FAULT`, `PR_ROBOT_FAULT`, `PR_WEIGHT_MISMATCH`.
+A robot fault or a robot step timeout in any state also goes to `DONE` with result `ROBOT_FAULT`. Result codes (the numbers are the same in `RunPickCycle` and `ExecuteOrder`):
+
+| Code | Name | Meaning |
+|---|---|---|
+| 0 | `PR_NONE` | No result yet |
+| 1 | `PR_PICKED` | One item arrived in the order tote |
+| 2 | `PR_MISSED` | Vacuum not OK at `pickDone` |
+| 3 | `PR_DROPPED` | Vacuum lost during the place, or nothing arrived |
+| 4 | `PR_DOUBLE` | Two items arrived |
+| 5 | `PR_NO_CANDIDATE` | No candidate, or one scoring under 60 |
+| 6 | `PR_VISION_FAULT` | No answer in time, or the link is down |
+| 7 | `PR_ROBOT_FAULT` | Robot fault or a handshake timeout |
+| 8 | `PR_WEIGHT_MISMATCH` | The rise fits no band |
+| 9 | `PR_ABORTED` | The robot was stopped without a fault (enable dropped); added in batch 5a |
+
+As built (batch 5a), `RunPickCycle` merges `EVALUATE` into `WAIT_VISION` and `CHECK_WEIGHT` into `SETTLE_SCALE`, and has no robot wiring of its own: it takes the outputs of `HandleVision` and `HandleRobot` as inputs and `ControlCell` connects them. If the vision link is down at the start it ends at once with `VISION_FAULT`. A vacuum that is fine while the scale shows no rise is also `DROPPED`.
 
 **A pick cycle that starts after a success, a drop, a double pick or a fault always asks for a fresh image** (`rank` 1). Only a retry after a missed grasp asks for the next-ranked candidate of the same image. See `interface_spec.md` section 3.
 
@@ -221,7 +235,11 @@ How the states run, as built in Phase 3:
 | 6 | The tote did not clear the position (10 s) |
 | 9 | Unknown state value |
 
-`ControlCell` in Phase 3 has the modes Stop and Manual. **Until `ExecuteOrder` exists, Auto and Step are a placeholder:** the two positions are driven by the manual bits of `CellCmd`, read as requests (see `io_list.md` section 5), so the tote sequence can be tried from a watch table. The safe-stop latch (`GuardSafety`, Phase 6) is not there yet, so the light curtain and the door do not stop anything.
+As built in batch 5b, `ControlCell` has all four modes and wires `ExecuteOrder`, `RunPickCycle`, `HandleVision`, `HandleRobot` and the two positions. The safe-stop latch (`GuardSafety`, Phase 6, built by hand in LAD, see [`guard_safety_lad.md`](guard_safety_lad.md)) stops the cell as described below; the pause reason 4 is shown even when no order is active.
+
+**`ExecuteOrder` as built (reduced, section 16):** one order at a time, no queue. `CellCmd.cmdAddOrder` is taken when the cell is free and stays set until then, so a second order waits for the first: a queue one order deep. A quantity under 1 or over 999, or an empty product ID, is refused and the command cleared. Both totes are clamped before the first pick; the source tote is requested whenever its position is empty. Counters are statics of the instance (`InstControlCell`, `instExec`): `statPicks`, `statMisses`, `statDrops`, `statDoublePicks`, `statNoCandidates`, `statEmptyTotes`, `statVisionFaults`, `statRobotFaults`, `statWeightMismatches`, `statOrdersDone`, `statOrdersFlagged`. The one product weighs 250 g (a constant of `ControlCell`). A flagged order lights the manual-check lamp until the next order is taken. `PR_ABORTED` and a vision or robot fault ask for a fresh image and are not counted as picks or misses.
+
+**Mode rule as built:** a mode change waits while a robot move is in flight, except **Stop**, which is always accepted and aborts the move: `HandleRobot` loses its enable. Returning to Auto resumes the order with a fresh image.
 
 ### Safe stop (`GuardSafety`, LAD)
 
@@ -331,7 +349,7 @@ Each has a default this draft already follows. Say which to change.
 6. **Operator commands.** HMI is a stretch goal. **Default:** all commands, including the safety reset, come from `CellCmd` through a watch table, not from physical buttons.
 7. **Metric definitions (section 11).** The brief names the metrics but not their exact definitions. **Default:** section 11.
 8. **Defaults the brief leaves out.** The vision no-candidate-with-items-left rate defaults to **0%** (settable); the source tote starts with **50** items; products are generic examples (a few with weights from 100 to 500 g).
-9. **No Python in this design.** With the vision simulator inside the PLC there is no external program, so `tools/` holds no simulator. `tools/spike_echo_server.py` stays only as a record of the connectivity spike unless TCP is revisited. The brief's Phase 5 therefore tests the telegram logic, sequence check and timeout with `SimControl` rather than a Python server.
+9. **No Python in this design.** With the vision simulator inside the PLC there is no external program, so there is no `tools/` folder. The Phase 1 connectivity spike (a TCP echo server) is not part of the repository, because nothing uses it. The brief's Phase 5 therefore tests the telegram logic, sequence check and timeout with `SimControl` rather than a Python server.
 
 ## 15. To verify when the first blocks are compiled
 
@@ -348,3 +366,17 @@ Learned while compiling the first blocks (2026-11-23):
 - An **FC** interface takes no string length: `digitsText : String`, not `String[10]`. The length comes from the caller's variable. FB interfaces accept `String[n]`.
 - A hardware compile of the CPU reports `At least one user must have the following runtime right: Full access` while access control is enabled with no user. The software blocks compile without it. Fixed for the simulation by **Protection & Security > Access control > Disable access control** (see `build_order.md`).
 - The export back to `src/` round-trips: the 21 blocks match apart from whitespace and the quotes TIA puts around a called block's name.
+
+
+## 16. Scope reduction of 2026-11-27
+
+The project began as a way to learn TIA Portal in about 20 hours and had grown well past that. Phases 4 to 6 are therefore built in a **reduced form** that keeps what a commissioning engineer is asked about (telegram communication with a heartbeat and a timeout, recovery from a failed pick, a safety interlock in LAD) and drops the rest. Phases 7 and 8 shrink to one demonstration.
+
+| Phase | Built | Dropped |
+|---|---|---|
+| 4 Vision | `REQ`, `RES` and `LIF` telegrams, sequence and rank check, 1 s timeout, heartbeat and link status, the vision simulator | A ring buffer of eight slots (one slot per direction instead, see `interface_spec.md` section 8), `VisionLog`, the low-score and no-candidate rates |
+| 5 Order | One order at a time, `HandleRobot`, `RunPickCycle`, `ExecuteOrder`: retry with rank 2 and 3 after a missed grasp, dropped item, double pick with the manual-check lamp, a new source tote when one runs empty | The order queue, `Products`, the reports to the warehouse system, `Metrics` |
+| 6 Safety | `GuardSafety` in LAD: a latch that stops the cell when the light curtain or the door opens and restarts only when both are closed and a reset is commanded | |
+| 7 and 8 | One recorded demonstration run and a demo script in the README | `CollectMetrics`, `ReportAlarms`, the 30-minute test, the full test report |
+
+Two changes to this document follow from it. The telegrams are kept as `String[48]` in the PLC, not `Array[0..47] of Char`: the standard string functions then do all the work (`MID`, `FIND`, `CONCAT`), with no character loops. The two earlier planned blocks `BuildTelegram` and `ParseTelegram` became the small functions `BuildReq`, `BuildRes`, `BuildLif`, `ParseNumber`, `FormatSigned` and `PadText` in `src/telegram_helpers.scl`.

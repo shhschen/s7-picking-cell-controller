@@ -1,12 +1,12 @@
 # Build order
 
-How the block sources in `src/` go into a TIA Portal project, in the order that compiles. The TIA project itself (`.ap21`) is not in this repository; the sources are.
+How the block sources in `src/` go into a TIA Portal project, in the order that compiles. The sources are in this repository. The finished TIA project is added as a `.zap21` archive after it has been run in S7-PLCSIM; until then only the sources are here.
 
 ## 1. The TIA Portal project
 
 | Item | Setting |
 |---|---|
-| Project name | `S7_PickingCell`, stored outside the repository |
+| Project name | `S7_PickingCell`, stored outside the repository while it is built; the finished project is archived into it (see above) |
 | CPU | CPU 1516-3 PN/DP, 6ES7 516-3AP03-0AB0, firmware V4.1 |
 | Central modules | One digital input module (16 channels, 24 V DC), one digital output module (16 channels, 24 V DC), one analog input module (8 channels, voltage/current). Set the **analog input start address to 64**, so the scale channel is `%IW64` as in [`io_list.md`](io_list.md) |
 | Access control | CPU properties, **Protection & Security**, **Access control**: choose **Disable access control**. The project runs only on S7-PLCSIM. With the default (access control enabled, no user with the Full access right) the hardware compile fails with "At least one user must have the following runtime right: Full access". A real CPU would keep access control on |
@@ -67,13 +67,61 @@ Step 11 needs the three FBs of steps 7 to 9 to exist, because each instance DB i
 
 The instance DB has its own file, not an addition to `dbs_runtime.db`, so that the files already imported do not change. If its import fails, create it in TIA as in batch 3e. Step 16 is typed into the existing OB30, not imported.
 
-Steps 17 onward (the vision simulator) are added as they are written.
+### Vision link (batch 4a, Phase 4)
+
+| Step | File | Generates |
+|---|---|---|
+| 17 | `src/types_vision.udt` | `typeTelegramChannel`, `typeVisionLink` |
+| 18 | `src/dbs_vision.db` | `VisionLink` |
+| 19 | `src/telegram_helpers.scl` | `PadText`, `FormatSigned`, `ParseNumber`, `BuildReq`, `BuildLif`, `BuildRes` |
+
+Nothing calls these yet.
+
+### Vision simulator and PLC side (batch 4b, Phase 4)
+
+| Step | File | Generates |
+|---|---|---|
+| 20 | `src/sim_vision.scl` | `SimulateVision` |
+| 21 | `src/dbs_inst_vision.db` | the instance DB `InstSimulateVision` |
+| 22 | OB30 | add the line `"InstSimulateVision"(tickMs := "OB30_INTERVAL_MS");` below the robot line, see [`ob_setup.md`](ob_setup.md) |
+| 23 | `src/handle_vision.scl` | `HandleVision` |
+
+`HandleVision` is called from `ControlCell` (batch 5b), as a multi-instance, so it has no instance DB of its own. Until then it only compiles; nothing runs it.
+
+### Robot handshake and pick cycle (batch 5a, Phase 5)
+
+| Step | File | Generates |
+|---|---|---|
+| 24 | `src/handle_robot.scl` | `HandleRobot` |
+| 25 | `src/classify_weight.scl` | `ClassifyWeight` |
+| 26 | `src/run_pick_cycle.scl` | `RunPickCycle` (calls `ClassifyWeight`, so import step 25 first) |
+
+None of the three has an instance DB: `ControlCell` calls them as multi-instances (batch 5b). Until then they only compile.
+
+### Order execution and the supervisor (batch 5b, Phase 5)
+
+| Step | File | Generates |
+|---|---|---|
+| 27 | `src/execute_order.scl` | `ExecuteOrder` |
+| 28 | `src/control_cell.scl` | `ControlPosition` (unchanged) and `ControlCell` (replaced: it now calls `HandleVision`, `HandleRobot`, `RunPickCycle`, `ExecuteOrder`) |
+
+Step 28 re-imports a file that was imported before: let TIA **overwrite** both blocks. `ControlCell` has new multi-instances, so its instance DB `InstControlCell` must be updated; the compile normally does it. If it reports the DB as inconsistent, delete `InstControlCell`, create it again (**Add new block**, **Data block**, type `ControlCell`, name `InstControlCell`), and compile. The OB1 call does not change.
+
+### Safe stop (batch 6a, Phase 6)
+
+| Step | What | Result |
+|---|---|---|
+| 29 | Create `GuardSafety` in TIA Portal, language **LAD**, and build its four networks by hand | the FB `GuardSafety`; see [`guard_safety_lad.md`](guard_safety_lad.md) |
+| 30 | Import `src/control_cell.scl` again, overwriting | `ControlCell` calls `GuardSafety` |
+
+Step 29 is not an import: a LAD block cannot be written as source text. Step 30 needs the block to exist, so do 29 first. Step 30 changes the interface of `ControlCell` again (one more multi-instance), so the notes on `InstControlCell` under batch 5b apply here too.
 
 ## 3. After each import
 
 - Compile hardware and software; the result must show no errors.
 - Check that the block opens and that comments and the **optimized block access** attribute survived the import.
 - Export the blocks back to `src/` once they are stable (**Generate source from blocks**), so the repository holds what the project holds. TIA writes one file per category (all UDTs in one `.udt`, all DBs in one `.db`, all FBs and FCs in one `.scl`), not one file per source. Export to a scratch folder and compare block by block with `src/`; do not overwrite `src/`.
+- SCL reserves some words that look harmless. `counter` as a parameter name fails with `The specified value "counter" is invalid` (found in batch 4a; the parameter of `BuildLif` is now `lifNumber`). If a name is rejected for no visible reason, rename it.
 - Do not click the `IF`, `CASE`, `FOR` or `WHILE` buttons above the SCL editor unless you mean to: they paste an empty template at the cursor, which then fails the compile with `Invalid character '_counter_'`.
 
 The first round trip (2026-11-23, 21 blocks) matched `src/` apart from whitespace, digit separators (`1_103_515_245`) and the quotes TIA puts around a called block's name (`"FormatDigits"(...)`).

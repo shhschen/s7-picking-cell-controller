@@ -1,6 +1,6 @@
 # Organization blocks
 
-> **Status: Phase 3, batch 3e.** The organization blocks (OBs) are created in TIA Portal and their code pasted in, not imported from a source file. An OB's type and number come from the dialog, and the start-information variables an OB needs depend on that type; creating it in the dialog is the safe way to get them right. After the OBs compile, **Generate source from blocks** exports them, and the exported text replaces this page's code in `src/` (see [`build_order.md`](build_order.md)).
+> **Status: Phase 3, batch 3e. The seven OBs exist and compile (2026-11-27); [`src/organization_blocks.scl`](../src/organization_blocks.scl) holds their text exactly as TIA exports it, with the code below as the paste you make when creating them.** The organization blocks (OBs) are created in TIA Portal and their code pasted in, not imported from a source file. An OB's type and number come from the dialog, and the start-information variables an OB needs depend on that type; creating it in the dialog is the safe way to get them right. After the OBs compile, **Generate source from blocks** exports them, and the exported text replaces this page's code in `src/` (see [`build_order.md`](build_order.md)).
 
 All OBs use the language **SCL**. Create them last, after the data blocks and `WriteFaultLog` (steps 10 to 12 of `build_order.md`), because their code refers to those.
 
@@ -37,13 +37,14 @@ Paste only the statements, below the interface table. Each OB's comment lines ar
 
 ```
 // The plant simulation only. The control logic is in OB1 and does not run here.
-// SimulateVision is added to this list when it exists. The order matters: the robot
-// reads the tote sensors the plant has just written.
+// The order matters: the robot reads the tote sensors the plant has just written, and
+// the vision system reads the item count the robot has just changed.
 "InstSimulatePlant"(tickMs := "OB30_INTERVAL_MS");
 "InstSimulateRobot"(tickMs := "OB30_INTERVAL_MS");
+"InstSimulateVision"(tickMs := "OB30_INTERVAL_MS");
 ```
 
-The second line is added in batch 3f, after `SimulateRobot` and `InstSimulateRobot` exist (steps 14 and 15 of `build_order.md`). Until then OB30 holds only the first line.
+The second line is added in batch 3f (steps 14 to 16 of `build_order.md`), the third in batch 4b (steps 20 to 22).
 
 The constant `OB30_INTERVAL_MS` and the cycle time of the OB must say the same thing: the simulation counts time in calls of this OB, not from a clock.
 

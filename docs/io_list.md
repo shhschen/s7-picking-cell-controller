@@ -79,11 +79,11 @@ Written from a watch table. The HMI is a stretch goal.
 | `cmdClearMetrics` | Bool | Zero the metrics. Cleared by the logic |
 | `cmdAddOrder` | Bool | Append `newOrder` to the queue. Cleared by the logic |
 | `newOrder.orderId`, `.quantity` | `DInt`, `Int` | The order to add |
-| `newOrder.productId` | `String[12]` | Must match a product in `Products` |
+| `newOrder.productId` | `String[12]` | Any ID that is not empty. There is no `Products` table in this build: every item weighs 250 g (a constant of `ControlCell`) |
 | `manSrcInConveyor`, `manSrcOutConveyor`, `manSrcStop`, `manSrcClamp`, `manOrdInConveyor`, `manOrdOutConveyor`, `manOrdStop`, `manOrdClamp` | Bool | Manual-mode requests for the matching outputs, subject to the interlocks |
 | `manSrcToteRequest`, `manOrdToteRequest` | Bool | Manual-mode tote requests (added in Phase 3, so a tote can be brought in without an order) |
 
-**Until `ExecuteOrder` exists (Phase 5), in Auto and Step** the same bits are read as requests to the tote positions: `man…ToteRequest` a rising edge asks for a tote; `man…Clamp` `TRUE` clamps the tote at the stop; `man…OutConveyor` `TRUE` releases it, and must be set back to `FALSE` afterwards. The other `man…` bits are ignored in these modes. This placeholder is removed with `ExecuteOrder`.
+In Auto and Step the `man…` bits are ignored: `ExecuteOrder` (batch 5b) drives the two tote positions. Before it existed they were read there as requests; that placeholder is gone.
 
 ## 6. Simulation control (`SimControl`)
 

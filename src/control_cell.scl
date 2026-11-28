@@ -297,6 +297,11 @@ VERSION : 0.1
    VAR
       instSource : "ControlPosition";
       instOrder : "ControlPosition";
+      instVision : "HandleVision";
+      instRobot : "HandleRobot";
+      instPick : "RunPickCycle";
+      instExec : "ExecuteOrder";
+      instGuard : "GuardSafety";
       statMode : Int;
    END_VAR
 
@@ -306,13 +311,10 @@ VERSION : 0.1
       tempHold : Bool;
       tempManual : Bool;
       tempRunMode : Bool;
+      tempStepMode : Bool;
+      tempStepGo : Bool;
+      tempSafetyStop : Bool;
       tempReset : Bool;
-      tempSrcReqTote : Bool;
-      tempSrcReqClamp : Bool;
-      tempSrcReqRelease : Bool;
-      tempOrdReqTote : Bool;
-      tempOrdReqClamp : Bool;
-      tempOrdReqRelease : Bool;
    END_VAR
 
    VAR CONSTANT
@@ -320,37 +322,46 @@ VERSION : 0.1
       MODE_AUTO : Int := 1;
       MODE_STEP : Int := 2;
       MODE_MANUAL : Int := 3;
+      UNIT_WEIGHT_G : DInt := 250;   // the one product of this build; SimInputs.sourceItemWeightG starts at the same value
    END_VAR
 
 
 BEGIN
-   // The supervisor. This version has the modes Stop and Manual and the two tote
-   // positions. Orders, the pick cycle, vision, the robot, the safe stop and the
-   // metrics are added in later phases; their places are marked below.
+   // The supervisor. It owns the modes, wires the blocks to each other and writes the
+   // outputs. The decisions are in the blocks it calls:
+   //   ExecuteOrder    what to do next: totes, pick cycles, reactions to the results
+   //   RunPickCycle    one pick: vision, robot, vacuum and weight checks
+   //   HandleVision    the telegrams of the vision link
+   //   HandleRobot     the handshake with the robot
+   //   ControlPosition one tote position (twice)
+   //   GuardSafety     the safe-stop latch, written in LAD
+   // The metrics (CollectMetrics) and the alarms (ReportAlarms) are not part of this build.
    //
    // Called from OB1 between MapInputs and MapOutputs. It reads CellIn, CellCmd
    // and writes CellOut and CellStatus; it never touches a %I or %Q tag.
+   //
+   // The order of the calls matters. ExecuteOrder comes first, RunPickCycle next, then
+   // the two handlers, then the positions. Each block reads what the others wrote in
+   // the previous scan; their one-scan pulses are read before they clear.
 
    #tempReqMode := 0;
    #tempRobotMoving := FALSE;
    #tempHold := FALSE;
    #tempManual := FALSE;
    #tempRunMode := FALSE;
+   #tempStepMode := FALSE;
+   #tempStepGo := FALSE;
+   #tempSafetyStop := FALSE;
    #tempReset := FALSE;
-   #tempSrcReqTote := FALSE;
-   #tempSrcReqClamp := FALSE;
-   #tempSrcReqRelease := FALSE;
-   #tempOrdReqTote := FALSE;
-   #tempOrdReqClamp := FALSE;
-   #tempOrdReqRelease := FALSE;
 
    #tempReqMode := "CellCmd".reqMode;
    #tempReset := "CellCmd".cmdReset;
+   #tempRobotMoving := #instRobot.isBusy;
 
-   // A mode change is accepted only while no robot move is in flight. There is no
-   // robot logic yet, so tempRobotMoving stays FALSE until HandleRobot exists.
+   // A mode change is accepted only while no robot move is in flight, with one exception:
+   // Stop is always accepted, and it aborts the move (HandleRobot loses its enable).
    // A request outside 0 to 3 is ignored; CellStatus.mode shows the mode in effect.
-   IF (#tempReqMode >= #MODE_STOP) AND (#tempReqMode <= #MODE_MANUAL) AND (NOT #tempRobotMoving) THEN
+   IF (#tempReqMode >= #MODE_STOP) AND (#tempReqMode <= #MODE_MANUAL) AND ((NOT #tempRobotMoving) OR (#tempReqMode = #MODE_STOP)) THEN
       #statMode := #tempReqMode;
    END_IF;
 
@@ -363,6 +374,7 @@ BEGIN
 
       #MODE_STEP:
          #tempRunMode := TRUE;
+         #tempStepMode := TRUE;
 
       #MODE_MANUAL:
          #tempManual := TRUE;
@@ -373,25 +385,93 @@ BEGIN
          #tempHold := TRUE;
    END_CASE;
 
-   // PLACEHOLDER until ExecuteOrder exists (Phase 5): in Auto and Step the two
-   // positions are driven by the manual bits of CellCmd, read as requests, so the
-   // tote sequence can be tried from a watch table. Delete this block then.
-   //   man...ToteRequest   a rising edge asks for a tote
-   //   man...Clamp         TRUE = clamp the tote that is at the stop
-   //   man...OutConveyor   TRUE = release the tote; set it back to FALSE afterwards
-   IF #tempRunMode THEN
-      #tempSrcReqTote := "CellCmd".manSrcToteRequest;
-      #tempSrcReqClamp := "CellCmd".manSrcClamp;
-      #tempSrcReqRelease := "CellCmd".manSrcOutConveyor;
-      #tempOrdReqTote := "CellCmd".manOrdToteRequest;
-      #tempOrdReqClamp := "CellCmd".manOrdClamp;
-      #tempOrdReqRelease := "CellCmd".manOrdOutConveyor;
+   // Step mode: one cmdStep lets one pick cycle start. The command is cleared when a
+   // cycle has started, and at once in any other mode.
+   #tempStepGo := "CellCmd".cmdStep AND #tempStepMode;
+
+   // The safe-stop latch. While it is set the robot is not enabled (a move is aborted),
+   // the conveyors stop, the clamps keep their state and no new pick cycle starts.
+   // It is called on every scan, before anything that reads it. The reset is the same
+   // pulse that clears the tote-position and robot faults.
+   #instGuard(isLightCurtainClear := "CellIn".isLightCurtainClear,
+              isDoorClosed := "CellIn".isDoorClosed,
+              cmdReset := #tempReset);
+   #tempSafetyStop := #instGuard.isSafeStop;
+   IF #tempSafetyStop THEN
+      #tempHold := TRUE;
    END_IF;
 
+   // --- the order ------------------------------------------------------------------
+   #instExec(reqRun := #tempRunMode,
+             stepMode := #tempStepMode,
+             stepGo := #tempStepGo,
+             safetyStop := #tempSafetyStop,
+             addOrderPending := "CellCmd".cmdAddOrder,
+             newOrderId := "CellCmd".newOrder.orderId,
+             newQuantity := "CellCmd".newOrder.quantity,
+             newProductId := "CellCmd".newOrder.productId,
+             srcIsReady := #instSource.isReady,
+             srcIsClamped := #instSource.isToteClamped,
+             ordIsReady := #instOrder.isReady,
+             ordIsClamped := #instOrder.isToteClamped,
+             cycleActive := #instPick.isActive,
+             cycleDone := #instPick.isDone,
+             cycleResult := #instPick.cycleResult,
+             vIsReady := #instVision.isReady,
+             rIsReady := #instRobot.isReady);
+
+   IF #instExec.clearAddOrder THEN
+      "CellCmd".cmdAddOrder := FALSE;
+   END_IF;
+   IF #instExec.stepUsed OR (NOT #tempStepMode) THEN
+      "CellCmd".cmdStep := FALSE;
+   END_IF;
+
+   // --- one pick cycle --------------------------------------------------------------
+   #instPick(start := #instExec.startCycle,
+             ack := #instExec.ackCycle,
+             reqRank := #instExec.cycleRank,
+             unitWeightG := #UNIT_WEIGHT_G,
+             scaleG := "CellIn".scaleGrams,
+             vIsReady := #instVision.isReady,
+             vIsBusy := #instVision.isBusy,
+             vResultReady := #instVision.resultReady,
+             vResultValid := #instVision.resultValid,
+             vTimedOut := #instVision.timedOut,
+             vCount := #instVision.candCount,
+             vX := #instVision.candX,
+             vY := #instVision.candY,
+             vZ := #instVision.candZ,
+             vRot := #instVision.candRot,
+             vScore := #instVision.candScore,
+             rIsReady := #instRobot.isReady,
+             rIsOperating := #instRobot.isOperating,
+             rIsFault := #instRobot.isFault,
+             rPickFinished := #instRobot.pickFinished,
+             rPickVacuumOk := #instRobot.pickVacuumOk,
+             rPlaceFinished := #instRobot.placeFinished,
+             rPlaceVacuumOk := #instRobot.placeVacuumOk);
+
+   // --- the vision link and the robot, called on every scan -----------------------------
+   #instVision(reqCandidate := #instPick.visionReq,
+               reqRank := #instPick.visionRank,
+               toteId := #instSource.toteId,
+               productId := #instExec.productIdOut);
+
+   // The robot may move only in Auto and Step. Taking the enable away aborts a move.
+   #instRobot(reqEnable := #tempRunMode AND (NOT #tempSafetyStop),
+              startPick := #instPick.robotStartPick,
+              startPlace := #instPick.robotStartPlace,
+              cmdReset := #tempReset,
+              pickX := #instPick.pickX,
+              pickY := #instPick.pickY,
+              pickZ := #instPick.pickZ,
+              pickRot := #instPick.pickRot);
+
    // --- the two positions, called on every scan -------------------------------------
-   #instSource(reqTote := #tempSrcReqTote,
-               reqClamp := #tempSrcReqClamp,
-               reqRelease := #tempSrcReqRelease,
+   #instSource(reqTote := #instExec.srcReqTote,
+               reqClamp := #instExec.srcReqClamp,
+               reqRelease := #instExec.srcReqRelease,
                isHold := #tempHold,
                isManual := #tempManual,
                resetFault := #tempReset,
@@ -399,9 +479,9 @@ BEGIN
                isClamped := "CellIn".isSrcClamped,
                idIn := "CellIn".srcToteId);
 
-   #instOrder(reqTote := #tempOrdReqTote,
-              reqClamp := #tempOrdReqClamp,
-              reqRelease := #tempOrdReqRelease,
+   #instOrder(reqTote := #instExec.ordReqTote,
+              reqClamp := #instExec.ordReqClamp,
+              reqRelease := #instExec.ordReqRelease,
               isHold := #tempHold,
               isManual := #tempManual,
               resetFault := #tempReset,
@@ -413,14 +493,15 @@ BEGIN
    IF #tempManual THEN
       // Manual: the operator's bits go straight to the outputs, with one interlock:
       // the clamp closes only while a tote is present.
-      "CellOut".cmdSrcInConveyor := "CellCmd".manSrcInConveyor;
-      "CellOut".cmdSrcOutConveyor := "CellCmd".manSrcOutConveyor;
+      // A safe stop also stops the conveyors in Manual.
+      "CellOut".cmdSrcInConveyor := "CellCmd".manSrcInConveyor AND (NOT #tempSafetyStop);
+      "CellOut".cmdSrcOutConveyor := "CellCmd".manSrcOutConveyor AND (NOT #tempSafetyStop);
       "CellOut".cmdSrcStop := "CellCmd".manSrcStop;
       "CellOut".cmdSrcClamp := "CellCmd".manSrcClamp AND "CellIn".isSrcTotePresent;
       "CellOut".cmdSrcToteRequest := "CellCmd".manSrcToteRequest;
 
-      "CellOut".cmdOrdInConveyor := "CellCmd".manOrdInConveyor;
-      "CellOut".cmdOrdOutConveyor := "CellCmd".manOrdOutConveyor;
+      "CellOut".cmdOrdInConveyor := "CellCmd".manOrdInConveyor AND (NOT #tempSafetyStop);
+      "CellOut".cmdOrdOutConveyor := "CellCmd".manOrdOutConveyor AND (NOT #tempSafetyStop);
       "CellOut".cmdOrdStop := "CellCmd".manOrdStop;
       "CellOut".cmdOrdClamp := "CellCmd".manOrdClamp AND "CellIn".isOrdTotePresent;
       "CellOut".cmdOrdToteRequest := "CellCmd".manOrdToteRequest;
@@ -438,16 +519,24 @@ BEGIN
       "CellOut".cmdOrdToteRequest := #instOrder.cmdToteRequest;
    END_IF;
 
-   // The lamp for a flagged order tote comes with ExecuteOrder.
-   "CellOut".cmdLampManualCheck := FALSE;
-   "CellOut".cmdBeaconFault := #instSource.isFault OR #instOrder.isFault;
+   "CellOut".cmdLampManualCheck := #instExec.lampManualCheck;
+   "CellOut".cmdBeaconFault := #instSource.isFault OR #instOrder.isFault OR #instRobot.isFault OR #tempSafetyStop;
 
    // --- status for the operator -----------------------------------------------------
-   // orderState, pickCycleState, pauseReason, activeOrderId, itemsPicked and
-   // lastResult stay at 0 until their blocks exist.
    "CellStatus".mode := #statMode;
+   "CellStatus".orderState := #instExec.orderState;
+   "CellStatus".pickCycleState := #instPick.stateOut;
    "CellStatus".srcPositionState := #instSource.stateOut;
    "CellStatus".ordPositionState := #instOrder.stateOut;
+   IF #tempSafetyStop THEN
+      // Shown even when no order is active.
+      "CellStatus".pauseReason := 4;
+   ELSE
+      "CellStatus".pauseReason := #instExec.pauseReason;
+   END_IF;
+   "CellStatus".activeOrderId := #instExec.activeOrderId;
+   "CellStatus".itemsPicked := #instExec.itemsPicked;
+   "CellStatus".lastResult := #instExec.lastResult;
 
    // A reset is a pulse of one scan: the logic clears the bit it has just used.
    "CellCmd".cmdReset := FALSE;

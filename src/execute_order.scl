@@ -1,0 +1,321 @@
+FUNCTION_BLOCK "ExecuteOrder"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      reqRun : Bool;   // Auto or Step mode: the cell may start work
+      stepMode : Bool;   // Step mode: a pick cycle starts only when stepGo is TRUE
+      stepGo : Bool;   // Step mode: the operator asked for one pick cycle
+      safetyStop : Bool;   // the safe-stop latch is set (Phase 6)
+      addOrderPending : Bool;   // CellCmd.cmdAddOrder: take the order below when the cell is free
+      newOrderId : DInt;
+      newQuantity : Int;
+      newProductId : String[12];
+      srcIsReady : Bool;   // the source position is EMPTY
+      srcIsClamped : Bool;   // a tote is clamped at the source position
+      ordIsReady : Bool;   // the order position is EMPTY
+      ordIsClamped : Bool;   // a tote is clamped at the order position
+      cycleActive : Bool;   // RunPickCycle has a cycle under way
+      cycleDone : Bool;   // RunPickCycle has ended a cycle: its result is in cycleResult
+      cycleResult : Int;   // PR_ code
+      vIsReady : Bool;   // HandleVision: the link is up and no request is open
+      rIsReady : Bool;   // HandleRobot: a pick can be started
+   END_VAR
+
+   VAR_OUTPUT
+      startCycle : Bool;   // TRUE for one scan: start a pick cycle
+      cycleRank : Int;   // the vision rank that cycle asks for
+      ackCycle : Bool;   // TRUE for one scan: the result has been read
+      srcReqTote : Bool;   // a rising edge asks for a source tote
+      srcReqClamp : Bool;
+      srcReqRelease : Bool;
+      ordReqTote : Bool;
+      ordReqClamp : Bool;
+      ordReqRelease : Bool;
+      clearAddOrder : Bool;   // TRUE for one scan: the order command has been used (taken or refused)
+      stepUsed : Bool;   // TRUE for one scan: stepGo started a cycle
+      lampManualCheck : Bool;   // the order tote is flagged for a manual check
+      orderState : Int;
+      pauseReason : Int;   // 0 none, 1 starved, 2 vision, 3 robot, 4 safety
+      activeOrderId : DInt;
+      itemsPicked : Int;
+      lastResult : Int;
+      productIdOut : String[12];   // the product of the order, for the vision request
+      isOrderActive : Bool;
+   END_VAR
+
+   VAR
+      statState : Int;
+      statOrderId : DInt;
+      statQuantity : Int;
+      statProductId : String[12];
+      statItems : Int;
+      statNextRank : Int;
+      statCycleRank : Int;
+      statMissStreak : Int;
+      statNoCandStreak : Int;
+      statFlagged : Bool;
+      statLastResult : Int;
+      statPicks : DInt;
+      statMisses : DInt;
+      statDrops : DInt;
+      statDoublePicks : DInt;
+      statNoCandidates : DInt;
+      statEmptyTotes : DInt;
+      statVisionFaults : DInt;
+      statRobotFaults : DInt;
+      statWeightMismatches : DInt;
+      statOrdersDone : DInt;
+      statOrdersFlagged : DInt;
+   END_VAR
+
+   VAR_TEMP
+      tempGo : Bool;
+      tempToteOk : Bool;
+   END_VAR
+
+   VAR CONSTANT
+      EO_IDLE : Int := 0;
+      EO_GET_TOTES : Int := 10;   // both totes are requested and clamped
+      EO_PICKING : Int := 20;
+      EO_RELEASE_SOURCE : Int := 30;   // the source tote is empty: let it go, then get a new one
+      EO_FINISH : Int := 40;   // the order is complete: release both totes
+      EO_FLAGGED_FINISH : Int := 45;   // as FINISH, with the manual-check lamp on
+      PR_NONE : Int := 0;   // result codes of RunPickCycle
+      PR_PICKED : Int := 1;
+      PR_MISSED : Int := 2;
+      PR_DROPPED : Int := 3;
+      PR_DOUBLE : Int := 4;
+      PR_NO_CANDIDATE : Int := 5;
+      PR_VISION_FAULT : Int := 6;
+      PR_ROBOT_FAULT : Int := 7;
+      PR_WEIGHT_MISMATCH : Int := 8;
+      PR_ABORTED : Int := 9;
+      MISS_LIMIT : Int := 3;   // this many misses in a row: ask for a fresh image
+      NO_CANDIDATE_LIMIT : Int := 3;   // this many empty fresh images in a row: the source tote is empty
+      QUANTITY_MAX : Int := 999;
+   END_VAR
+
+
+BEGIN
+   // Runs one order at a time, the reduced form of architecture.md section 16: no queue.
+   // It gets two totes, starts pick cycles until the quantity is reached, reacts to each
+   // result, and lets the totes go. Called from OB1 on every scan, before RunPickCycle
+   // and the two tote positions.
+   //
+   // An order is taken from CellCmd when the cell is free. The command stays set until
+   // then, so an order given during another one waits for it: a queue one order deep.
+   //
+   // Results: PICKED counts one. MISSED retries with the next-ranked candidate and asks
+   // for a fresh image after three misses in a row or when no next candidate exists.
+   // DROPPED and every fault ask for a fresh image. DOUBLE counts two and, if that
+   // overshoots the quantity, flags the order tote. NO_CANDIDATE asks again twice, then
+   // declares the source tote empty. WEIGHT_MISMATCH flags the order tote.
+
+   #startCycle := FALSE;
+   #ackCycle := FALSE;
+   #srcReqTote := FALSE;
+   #srcReqClamp := FALSE;
+   #srcReqRelease := FALSE;
+   #ordReqTote := FALSE;
+   #ordReqClamp := FALSE;
+   #ordReqRelease := FALSE;
+   #clearAddOrder := FALSE;
+   #stepUsed := FALSE;
+   #tempGo := #reqRun AND (NOT #safetyStop);
+   #tempToteOk := #srcIsClamped AND #ordIsClamped;
+
+   CASE #statState OF
+      #EO_IDLE:
+         IF #addOrderPending THEN
+            // The command is used up whether the order is taken or refused.
+            #clearAddOrder := TRUE;
+            IF (#newQuantity >= 1) AND (#newQuantity <= #QUANTITY_MAX) AND (#newProductId <> '') THEN
+               #statOrderId := #newOrderId;
+               #statQuantity := #newQuantity;
+               #statProductId := #newProductId;
+               #statItems := 0;
+               #statNextRank := 1;
+               #statCycleRank := 1;
+               #statMissStreak := 0;
+               #statNoCandStreak := 0;
+               #statFlagged := FALSE;
+               #statLastResult := #PR_NONE;
+               #statState := #EO_GET_TOTES;
+            END_IF;
+         END_IF;
+
+      #EO_GET_TOTES:
+         // Clamp is a level that takes effect once a tote is at the stop. A tote is
+         // requested whenever the position is empty.
+         #srcReqClamp := TRUE;
+         #ordReqClamp := TRUE;
+         IF #tempGo THEN
+            IF #srcIsReady THEN
+               #srcReqTote := TRUE;
+            END_IF;
+            IF #ordIsReady THEN
+               #ordReqTote := TRUE;
+            END_IF;
+         END_IF;
+         IF #tempToteOk THEN
+            #statState := #EO_PICKING;
+         END_IF;
+
+      #EO_PICKING:
+         #srcReqClamp := TRUE;
+         #ordReqClamp := TRUE;
+         IF #cycleDone THEN
+            // A cycle has ended: act on its result, then tell RunPickCycle it was read.
+            #statLastResult := #cycleResult;
+            #ackCycle := TRUE;
+            CASE #cycleResult OF
+               #PR_PICKED:
+                  #statItems := #statItems + 1;
+                  #statPicks := #statPicks + 1;
+                  #statMissStreak := 0;
+                  #statNoCandStreak := 0;
+                  #statNextRank := 1;
+
+               #PR_MISSED:
+                  #statMisses := #statMisses + 1;
+                  #statMissStreak := #statMissStreak + 1;
+                  IF #statMissStreak >= #MISS_LIMIT THEN
+                     #statMissStreak := 0;
+                     #statNextRank := 1;
+                  ELSE
+                     #statNextRank := #statCycleRank + 1;
+                     IF #statNextRank > 3 THEN
+                        #statNextRank := 1;
+                     END_IF;
+                  END_IF;
+
+               #PR_DROPPED:
+                  #statDrops := #statDrops + 1;
+                  #statMissStreak := 0;
+                  #statNextRank := 1;
+
+               #PR_DOUBLE:
+                  #statDoublePicks := #statDoublePicks + 1;
+                  #statItems := #statItems + 2;
+                  #statMissStreak := 0;
+                  #statNoCandStreak := 0;
+                  #statNextRank := 1;
+                  IF #statItems > #statQuantity THEN
+                     // Two items were placed but the order needed one: too many in the tote.
+                     #statFlagged := TRUE;
+                     #statOrdersFlagged := #statOrdersFlagged + 1;
+                     #statState := #EO_FLAGGED_FINISH;
+                  END_IF;
+
+               #PR_NO_CANDIDATE:
+                  #statNextRank := 1;
+                  IF #statCycleRank = 1 THEN
+                     // A fresh image with nothing in it. The answer to rank 2 or 3 is not counted:
+                     // it only means the image had no further candidate.
+                     #statNoCandidates := #statNoCandidates + 1;
+                     #statNoCandStreak := #statNoCandStreak + 1;
+                     IF #statNoCandStreak >= #NO_CANDIDATE_LIMIT THEN
+                        #statEmptyTotes := #statEmptyTotes + 1;
+                        #statNoCandStreak := 0;
+                        #statMissStreak := 0;
+                        #statState := #EO_RELEASE_SOURCE;
+                     END_IF;
+                  END_IF;
+
+               #PR_VISION_FAULT:
+                  #statVisionFaults := #statVisionFaults + 1;
+                  #statMissStreak := 0;
+                  #statNextRank := 1;
+
+               #PR_ROBOT_FAULT:
+                  #statRobotFaults := #statRobotFaults + 1;
+                  #statMissStreak := 0;
+                  #statNextRank := 1;
+
+               #PR_WEIGHT_MISMATCH:
+                  #statWeightMismatches := #statWeightMismatches + 1;
+                  #statFlagged := TRUE;
+                  #statOrdersFlagged := #statOrdersFlagged + 1;
+                  #statState := #EO_FLAGGED_FINISH;
+
+               #PR_ABORTED:
+                  #statMissStreak := 0;
+                  #statNextRank := 1;
+
+               ELSE
+                  #statNextRank := 1;
+            END_CASE;
+
+            IF (#statState = #EO_PICKING) AND (#statItems >= #statQuantity) THEN
+               #statOrdersDone := #statOrdersDone + 1;
+               #statState := #EO_FINISH;
+            END_IF;
+
+         ELSIF NOT #cycleActive THEN
+            IF NOT #tempToteOk THEN
+               // A tote has gone: get it again.
+               #statState := #EO_GET_TOTES;
+            ELSIF #tempGo AND #vIsReady AND #rIsReady AND ((NOT #stepMode) OR #stepGo) THEN
+               #cycleRank := #statNextRank;
+               #statCycleRank := #statNextRank;
+               #startCycle := TRUE;
+               #stepUsed := #stepMode;
+            END_IF;
+         END_IF;
+
+      #EO_RELEASE_SOURCE:
+         #ordReqClamp := TRUE;
+         #srcReqRelease := TRUE;
+         IF #srcIsReady THEN
+            // The position is empty again: the next source tote is requested in GET_TOTES.
+            #statState := #EO_GET_TOTES;
+         END_IF;
+
+      #EO_FINISH:
+         #srcReqRelease := TRUE;
+         #ordReqRelease := TRUE;
+         IF #srcIsReady AND #ordIsReady THEN
+            #statState := #EO_IDLE;
+         END_IF;
+
+      #EO_FLAGGED_FINISH:
+         // Same as FINISH; the lamp stays on (statFlagged) until the next order is taken.
+         #srcReqRelease := TRUE;
+         #ordReqRelease := TRUE;
+         IF #srcIsReady AND #ordIsReady THEN
+            #statState := #EO_IDLE;
+         END_IF;
+
+      ELSE
+         // An unknown state value: let both totes go.
+         #statState := #EO_FINISH;
+   END_CASE;
+
+   // --- status ------------------------------------------------------------------------
+   #lampManualCheck := #statFlagged;
+   #orderState := #statState;
+   #activeOrderId := #statOrderId;
+   #itemsPicked := #statItems;
+   #lastResult := #statLastResult;
+   #productIdOut := #statProductId;
+   #isOrderActive := (#statState <> #EO_IDLE);
+
+   // Why the cell waits, in the order of the downtime reasons (architecture.md section 7).
+   // It is shown only between pick cycles: a cycle under way is not a pause.
+   #pauseReason := 0;
+   IF (#statState <> #EO_IDLE) AND #reqRun AND (NOT #cycleActive) THEN
+      IF #safetyStop THEN
+         #pauseReason := 4;
+      ELSIF (#statState = #EO_GET_TOTES) OR (#statState = #EO_RELEASE_SOURCE) THEN
+         #pauseReason := 1;
+      ELSIF #statState = #EO_PICKING THEN
+         IF NOT #tempToteOk THEN
+            #pauseReason := 1;
+         ELSIF NOT #vIsReady THEN
+            #pauseReason := 2;
+         ELSIF NOT #rIsReady THEN
+            #pauseReason := 3;
+         END_IF;
+      END_IF;
+   END_IF;
+END_FUNCTION_BLOCK

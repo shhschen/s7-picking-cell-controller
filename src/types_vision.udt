@@ -1,0 +1,25 @@
+TYPE "typeTelegramChannel"
+VERSION : 0.1
+   STRUCT
+      text : String[48];   // the telegram, exactly 48 characters
+      sentCount : DInt;   // written only by the sender: counts the telegrams it has put into text
+      readCount : DInt;   // written only by the receiver: set to sentCount once it has taken text
+   END_STRUCT;
+
+END_TYPE
+
+
+TYPE "typeVisionLink"
+VERSION : 0.1
+   STRUCT
+      toVision : "typeTelegramChannel";   // PLC to vision: text and sentCount from OB1, readCount from OB30
+      fromVision : "typeTelegramChannel";   // vision to PLC: text and sentCount from OB30, readCount from OB1
+      lastSent : String[48];   // the last telegram the PLC sent, for the watch table (OB1)
+      lastReceived : String[48];   // the last telegram the PLC took in, accepted or not (OB1)
+      malformedTelegrams : DInt;   // discarded: unknown type or a bad field (OB1)
+      staleTelegrams : DInt;   // discarded: wrong sequence number or rank (OB1)
+      visionTimeouts : DInt;   // no accepted answer within 1 s (OB1)
+      linkUp : Bool;   // heartbeat seen within the last 3 s (OB1)
+   END_STRUCT;
+
+END_TYPE
