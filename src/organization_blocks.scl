@@ -15,9 +15,9 @@ VERSION : 0.1
 
 BEGIN
    // The main cycle: read the field, decide, write the field. The order matters.
-   "InstMapInputs"();
-   "InstControlCell"();
-   "MapOutputs"();
+   "InstMapInputs"();    // FB MapInputs, called through its instance DB
+   "InstControlCell"();  // FB ControlCell, called through its instance DB
+   "MapOutputs"();       // FC MapOutputs: no instance DB, so it is called by its own name
 END_ORGANIZATION_BLOCK
 
 ORGANIZATION_BLOCK "PlantSimulation"

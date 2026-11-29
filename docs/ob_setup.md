@@ -28,10 +28,12 @@ Paste only the statements, below the interface table. Each OB's comment lines ar
 
 ```
 // The main cycle: read the field, decide, write the field. The order matters.
-"InstMapInputs"();
-"InstControlCell"();
-"MapOutputs"();
+"InstMapInputs"();    // FB MapInputs, called through its instance DB
+"InstControlCell"();  // FB ControlCell, called through its instance DB
+"MapOutputs"();       // FC MapOutputs: no instance DB, so it is called by its own name
 ```
+
+The names look inconsistent but follow one rule. A function block (FB) keeps its data in an instance DB, and in SCL a single-instance FB is called by the name of that DB: `"InstMapInputs"` is the instance DB of the FB `MapInputs`, and `"InstControlCell"` that of the FB `ControlCell`. A function (FC) has no memory and no instance DB, so it is called by its own name: `MapOutputs` is an FC. The same rule holds in OB30 below.
 
 ### `PlantSimulation` (OB30, every 10 ms)
 
@@ -71,4 +73,5 @@ Use `82`, `86` and `121` in the other three. **Having these OBs is what keeps th
 
 - Compile hardware and software, no errors.
 - OB30 is priority 8 by default and interrupts OB1 (priority 1). That is why every variable has one writing OB (`architecture.md` section 6).
+- The three comments on the OB1 calls (FB through its instance DB, FC by its own name) were written into this page and into `src/organization_blocks.scl` by hand, not exported. Paste them into `MainCycle` in TIA Portal as well, so that the project holds the same text, and refresh `src/organization_blocks.scl` with a new export: its `PlantSimulation` still lacks the `InstSimulateVision` line.
 - Nothing runs until S7-PLCSIM is available.
