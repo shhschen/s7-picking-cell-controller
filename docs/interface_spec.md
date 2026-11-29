@@ -1,6 +1,6 @@
 # Interface specification
 
-> **Status: Phase 2 design, reviewed 2026-11-21.** Defines the two external interfaces of the cell controller: the vision link (fixed-length telegrams) and the robot link (handshake bits and a data block). Read [`architecture.md`](architecture.md) first for where these fit. Both partners are **simulated inside the PLC** (`SimulateVision`, `SimulateRobot`), and the control logic is written against exactly what is specified here.
+> **Status: the Phase 2 design (reviewed 2026-11-21), with the differences of the build marked: the transport in section 8 is one slot per direction, and the logs and alarms of the design were dropped (architecture section 16). Both sides are built and compile; nothing has been run yet.** Defines the two external interfaces of the cell controller: the vision link (fixed-length telegrams) and the robot link (handshake bits and a data block). Read [`architecture.md`](architecture.md) first for where these fit. Both partners are **simulated inside the PLC** (`SimulateVision`, `SimulateRobot`), and the control logic is written against exactly what is specified here.
 
 ## 1. Scope and transport
 
@@ -9,7 +9,7 @@
 | **Vision link** | Vision system (simulated) | Fixed-length ASCII telegrams of **48 characters**: `REQ`, `RES`, `LIF` |
 | **Robot link** | Robot (simulated black box) | Handshake bits and a pose in the DB `RobotIf`, as if over PROFINET I/O |
 
-The PLC is the **client** of the vision link: it sends `REQ`, the vision system answers with `RES`, and both send `LIF`. The telegrams are carried through ring buffers in the DB `VisionLink` (section 8). The telegram layer is separate from the transport, so the same layer could be carried over TCP with `TSEND_C` and `TRCV_C`; that is not planned.
+The PLC is the **client** of the vision link: it sends `REQ`, the vision system answers with `RES`, and both send `LIF`. The telegrams are carried through one slot per direction in the DB `VisionLink` (section 8). The telegram layer is separate from the transport, so the same layer could be carried over TCP with `TSEND_C` and `TRCV_C`; that is not planned.
 
 ## 2. Telegram conventions
 
@@ -91,11 +91,11 @@ The example is `LIF00007` followed by 40 spaces. The receiver does not check the
 
 | Rule | Detail |
 |---|---|
-| **Validation** | A telegram is discarded if the type is unknown, a numeric field holds a non-digit, or a sign is missing. It is counted (`malformedTelegrams`) and logged |
+| **Validation** | A telegram is discarded if the type is unknown, a numeric field holds a non-digit, or a sign is missing. It is counted (`malformedTelegrams`); the last telegram taken in stays in `lastReceived`. The telegram log of the design is dropped |
 | **One request at a time** | The PLC sends the next `REQ` only after the outstanding one is answered or timed out |
-| **Sequence check** | A `RES` is accepted only if its sequence number matches the outstanding `REQ` **and** its rank equals the requested rank. Anything else is discarded, counted (`staleTelegrams`) and logged. **A `RES` that arrives after its `REQ` timed out can therefore never reach a pick**: the next `REQ` carries a new sequence number |
+| **Sequence check** | A `RES` is accepted only if its sequence number matches the outstanding `REQ` **and** its rank equals the requested rank. Anything else is discarded and counted (`staleTelegrams`). **A `RES` that arrives after its `REQ` timed out can therefore never reach a pick**: the next `REQ` carries a new sequence number |
 | **Timeout** | **No accepted `RES` within 1 s** of the `REQ` is a timeout. It is counted (`visionTimeouts`) and the pick cycle ends with `PR_VISION_FAULT` |
-| **Retry after a timeout** | When the link is up, the supervisor sends a new `REQ` (rank 1, new sequence number) every 1 s until one is answered in time, then resumes picking |
+| **Retry after a timeout** | When the link is up, `ExecuteOrder` starts the next pick cycle, which sends a new `REQ` (rank 1, new sequence number). This repeats, one `REQ` per timeout, until one is answered in time, and then picking goes on |
 | **Heartbeat** | The PLC sends `LIF` every 1 s. **3 s without a received `LIF` means the link is down.** The first `LIF` received afterwards means it is up again |
 | **Link down** | No `REQ` is sent. A pending `REQ` is abandoned. Picking pauses; totes stay clamped |
 | **Score** | A candidate needs a score of **60 or more** to be used. Lower is treated as no candidate (architecture section 14, question 2) |
@@ -172,7 +172,7 @@ sequenceDiagram
 
 ### Step timeouts
 
-**Every step has a timeout.** A timeout ends the pick cycle with `PR_ROBOT_FAULT`, raises `RobotStepTimeout` and sets `abort`.
+**Every step has a timeout.** A timeout ends the pick cycle with `PR_ROBOT_FAULT`, latches the code 200 plus the step (table below) and sets `abort`.
 
 | Step | Timeout |
 |---|---|
@@ -187,7 +187,7 @@ These values are proposals. They leave room around the simulated move times belo
 
 ### Fault, abort and reset
 
-1. The robot sets `fault` and `faultCode`. The PLC raises `RobotFault` with the code and sets `abort`.
+1. The robot sets `fault` and `faultCode`. The PLC latches the code and sets `abort`.
 2. The robot drives home and sets `inHome`. The PLC drops `abort`.
 3. **The cell waits for the operator's `cmdReset`.** The PLC then sets `reset`, the robot clears `fault`, the PLC drops `reset`.
 4. With `ready` set again, picking resumes with a fresh image.
@@ -216,7 +216,7 @@ A successful pick or a double pick removes one or two items from the source tote
 
 ### What the simulator fixes where this specification leaves room
 
-These are choices of `SimulateRobot` (batch 3f). `HandleRobot`, written later, must follow them or change them here first.
+These are choices of `SimulateRobot` (batch 3f). `HandleRobot` (batch 5a) follows them.
 
 | Item | Behavior |
 |---|---|

@@ -1,6 +1,6 @@
 # Architecture
 
-> **Status: Phase 2 design, reviewed 2026-11-21; all nine defaults of section 14 accepted.** Phase 3 (foundation) is in progress; blocks are written in the order of [`build_order.md`](build_order.md). Section 14 lists the choices the brief left open and the defaults taken. Companion documents: [`interface_spec.md`](interface_spec.md) (telegrams and handshakes) and [`io_list.md`](io_list.md) (every signal).
+> **Status: the Phase 2 design (reviewed 2026-11-21; all nine defaults of section 14 accepted), with the differences of the build marked. Phases 3 to 6 are built and compile in TIA Portal; nothing has been run yet, because S7-PLCSIM is not installed.** Where the code differs from the design, the text says "as built" or "not built"; section 16 lists what the scope reduction of 2026-11-27 dropped. The blocks are written in the order of [`build_order.md`](build_order.md). Section 14 lists the choices the brief left open and the defaults taken. Companion documents: [`interface_spec.md`](interface_spec.md) (telegrams and handshakes) and [`io_list.md`](io_list.md) (every signal).
 
 ## 1. Phase 0 decisions
 
@@ -61,7 +61,7 @@ flowchart LR
 | **OB80** | `TimeError` | Logs to `FaultLog`; the CPU stays in RUN on the first overrun |
 | **OB82** | `DiagnosticError` | Logs to `FaultLog` |
 | **OB86** | `RackError` | Logs to `FaultLog` |
-| **OB121** | `ProgrammingError` | Evaluates the error and logs it to `FaultLog` instead of letting the CPU stop |
+| **OB121** | `ProgrammingError` | Logs to `FaultLog` instead of letting the CPU stop. It does not yet say which error it was (`ob_setup.md`) |
 
 Without OB80, a cycle-time overrun sends the CPU to STOP, and without OB121 a programming error does too. That is why the fault OBs exist.
 
@@ -75,17 +75,17 @@ Names follow Siemens' *Programming Style Guide* (UpperCamelCase blocks, FCs and 
 | `DebounceSignal` | FB | SCL | Symmetric debounce of one Boolean with an on/off delay timer. Four instances in `MapInputs`. Added in Phase 3 |
 | `MapOutputs` | **FC** | SCL | Copies `CellOut` to `%Q` when `SIM_ENABLE` is `FALSE`. An FC, not an FB as first planned: it has no state, so an instance DB would be empty. Changed in Phase 3 |
 | `ControlCell` | FB | SCL | Supervisor: modes, pause conditions, downtime reason, calls everything below |
-| `ExecuteOrder` | FB | SCL | Takes an order from the queue and drives it to completion (FR-01); reacts to each pick result (FR-03 to FR-06) |
+| `ExecuteOrder` | FB | SCL | Takes the one order given by `cmdAddOrder` (no queue) and drives it to completion (FR-01); reacts to each pick result (FR-03 to FR-06) |
 | `RunPickCycle` | FB | SCL | One pick cycle: vision, robot, vacuum check, place, weight check (FR-02) |
 | `ControlPosition` | FB | SCL | One tote position: request, arrival, stop, clamp, release. Two instances: source and order |
 | `HandleVision` | FB | SCL | Builds `REQ`, parses `RES`, sequence check, 1 s timeout, `LIF` heartbeat and link status |
 | `HandleRobot` | FB | SCL | The four-way handshake, step timeouts, fault, abort and reset sequences |
 | `GuardSafety` | FB | **LAD** | Light curtain and door interlock: safe-stop latch, restart only when the guard is closed **and** reset is commanded. The interlock-heavy block shown in LAD |
-| `CollectMetrics` | FB | SCL | Counters, picks per hour, success rate, mean time to recover, availability and downtime split |
-| `ReportAlarms` | FB | SCL | Owns one `Program_Alarm` instance per fault and raises them with their associated values |
+| `CollectMetrics` | FB | SCL | **Not built (section 16).** Counters, picks per hour, success rate, mean time to recover, availability and downtime split |
+| `ReportAlarms` | FB | SCL | **Not built (section 16).** Owns one `Program_Alarm` instance per fault and raises them with their associated values |
 | `ClassifyWeight` | FC | SCL | Stateless: scale rise and unit weight in, result class out (section 9) |
-| `BuildTelegram`, `ParseTelegram` | FC | SCL | Stateless conversion between fields and the 48-character telegram |
-| `WriteFaultLog` | FC | SCL | Appends to the ring buffer `FaultLog`. Named for its one log: SCL cannot pass "a ring buffer of any element type", so `WcsLog` and `VisionLog` get their own writers later. Changed from `WriteLog` in Phase 3 |
+| `BuildTelegram`, `ParseTelegram` | FC | SCL | **Replaced (section 16)** by `BuildReq`, `BuildRes`, `BuildLif`, `ParseNumber`, `FormatSigned` and `PadText` in `src/telegram_helpers.scl`: stateless conversion between fields and the 48-character telegram |
+| `WriteFaultLog` | FC | SCL | Appends to the ring buffer `FaultLog`. Named for its one log: SCL cannot pass "a ring buffer of any element type", so a log of another element type would need its own writer. Renamed from `WriteLog` in Phase 3. The two other logs planned, `WcsLog` and `VisionLog`, were dropped (section 16): `FaultLog` is the only log |
 | `SimulatePlant` | FB | SCL | Conveyors, clamps, tote arrival after 3 s, scale with ±2 g noise. Calls `SimulatePosition` twice |
 | `SimulatePosition` | FB | SCL | One simulated tote position: arrival after the request, stop, clamp sensor with a 300 ms lag, release. Added in Phase 3 so the source and order positions share one block |
 | `FormatDigits` | FC | SCL | Zero-padded text from a number, from standard string functions. Used for tote IDs and the numeric fields of the telegrams. Added in Phase 3 |
@@ -93,7 +93,7 @@ Names follow Siemens' *Programming Style Guide* (UpperCamelCase blocks, FCs and 
 | `SimulateVision` | FB | SCL | Answers `REQ` with `RES` after 150 to 600 ms; heartbeat; settable faults |
 | `GenerateRandom` | FB | SCL | A small seeded linear-congruential generator. S7-1500 SCL has no built-in random function, and a fixed seed makes test runs repeatable |
 
-`ControlCell` calls `ExecuteOrder`, `RunPickCycle`, `ControlPosition`, `HandleVision`, `HandleRobot`, `GuardSafety`, `CollectMetrics` and `ReportAlarms` as **multi-instances** (their data lives in `ControlCell`'s own instance DB). `ControlPosition` is called twice, as `instSource` and `instOrder`.
+`ControlCell` calls `ExecuteOrder`, `RunPickCycle`, `ControlPosition`, `HandleVision`, `HandleRobot`, `GuardSafety` as **multi-instances** (their data lives in `ControlCell`'s own instance DB). `ControlPosition` is called twice, as `instSource` and `instOrder`.
 
 **Timers** (`TON`) are declared in the `Static` section and **called unconditionally on every cycle, outside any `CASE`.** A timer called inside a `CASE` branch stops running the moment the state machine leaves that branch.
 
@@ -101,22 +101,24 @@ Names follow Siemens' *Programming Style Guide* (UpperCamelCase blocks, FCs and 
 
 ### Global DBs (all optimized, non-retentive unless noted)
 
+Rows marked **not built** were part of the design and were dropped in the scope reduction of 2026-11-27 (section 16).
+
 | DB | UDT | Written by | Purpose |
 |---|---|---|---|
 | `CellIn` | `typeCellInputs` | `MapInputs` | The logic's whole view of the field: sensors, scale grams, tote IDs, guard state |
 | `CellOut` | `typeCellOutputs` | `ControlCell` | Every actuator command the logic issues |
 | `CellCmd` | `typeCellCommand` | Operator (watch table) | Mode request, step, reset, add order, manual-mode outputs |
-| `CellStatus` | `typeCellStatus` | `ControlCell` | Mode, order and pick-cycle state, pause reason, active alarms |
-| `OrderQueue` | `Array[0..9] of typeOrder` | `ExecuteOrder`, `ControlCell` | The order queue (FR-01) |
-| `Products` | `Array[0..4] of typeProduct` | Start values | Product ID and unit weight in grams |
+| `CellStatus` | `typeCellStatus` | `ControlCell` | Mode, order, pick-cycle and position states, pause reason, active order, items picked, last result |
+| `OrderQueue` | `Array[0..9] of typeOrder` | `ExecuteOrder`, `ControlCell` | **Not built.** The order queue (FR-01); one order at a time instead |
+| `Products` | `Array[0..4] of typeProduct` | Start values | **Not built.** Product ID and unit weight in grams; there is one product of 250 g, a constant of `ControlCell` |
 | `RobotIf` | `typeRobotInterface` | Both sides, one writer per member | The robot handshake: a `toRobot` and a `fromRobot` structure |
-| `VisionLink` | `typeVisionLink` | Both sides, one writer per member | Two telegram ring buffers: to vision and from vision |
+| `VisionLink` | `typeVisionLink` | Both sides, one writer per member | One telegram slot per direction (to vision, from vision), with counters and the link status (`interface_spec.md` section 8) |
 | `SimInputs` | `typeSimInputs` | `SimulatePlant` and the two other simulators | The simulated field inputs |
 | `SimControl` | `typeSimControl` | Operator (watch table) | Failure rates, delays and fault injection for the tests |
-| `Metrics` | `typeMetrics` | `CollectMetrics` | The numbers of FR-08 |
+| `Metrics` | `typeMetrics` | `CollectMetrics` | **Not built.** The numbers of FR-08 |
 | `FaultLog` | `typeFaultLog`: 32 slots of `typeFaultRecord` (time in ms, source OB, code, detail), `nextIndex`, `totalCount` | OB100, OB80, OB82, OB86, OB121 through `WriteFaultLog` | System and program faults. Non-retentive, so a restart clears it; making it retentive is an option if the log should survive a restart |
-| `WcsLog` | ring buffer of `typeLogEntry` | `ExecuteOrder` | The reports to the warehouse control system (FR-06, order results) |
-| `VisionLog` | ring buffer of `typeLogEntry` | `HandleVision`, `SimulateVision` | Every telegram, both directions, with a time stamp (the "vision log" of the demo) |
+| `WcsLog` | ring buffer of `typeLogEntry` | `ExecuteOrder` | **Not built.** The reports to the warehouse control system (FR-06, order results) |
+| `VisionLog` | ring buffer of `typeLogEntry` | `HandleVision`, `SimulateVision` | **Not built.** Every telegram, both directions, with a time stamp (the "vision log" of the demo) |
 
 Instance DBs are named `Inst…` and are not listed.
 
@@ -124,10 +126,10 @@ Instance DBs are named `Inst…` and are not listed.
 
 OB30 interrupts OB1 at any point, so two OBs must never write the same variable. **The rule: every variable has exactly one writing OB.**
 
-- `SimInputs`, `RobotIf.fromRobot` and the `fromVision` ring buffer: written only from OB30.
-- `CellOut`, `RobotIf.toRobot` and the `toVision` ring buffer: written only from OB1.
+- `SimInputs`, `RobotIf.fromRobot`, and `text` and `sentCount` of `VisionLink.fromVision`: written only from OB30. OB30 also writes `toVision.readCount`.
+- `CellOut`, `RobotIf.toRobot`, `text` and `sentCount` of `VisionLink.toVision`, and the other members of `VisionLink` (counters, link status): written only from OB1. OB1 also writes `fromVision.readCount`.
 - `SimControl` and `CellCmd`: written only by the operator.
-- **Ring buffers:** the producer writes the telegram into a slot first and advances its `head` index last; the consumer reads only slots behind `head` and advances `tail`. Each index has one writer. This is the standard single-producer, single-consumer buffer and needs no locking.
+- **Telegram channels:** the sender writes the telegram into `text` first and adds 1 to `sentCount` last; the receiver reads `text` only when `sentCount` differs from `readCount`, then sets `readCount`. Each member has one writer. This is the single-slot form of the single-producer, single-consumer buffer first planned (a ring buffer of eight slots, dropped in section 16) and needs no locking.
 - **`FaultLog` has several writing OBs, an exception to the rule above.** OB100, OB80, OB82, OB86 and OB121 can interrupt each other or OB1 between two statements of `WriteFaultLog`. Two records may then land in the same slot and one is lost or mixed. This is accepted for a diagnostic log, with two limits: the slot is written before `nextIndex` advances, and `nextIndex` is checked against the array bounds before every use, so a collision can never write outside the array or stop the CPU. A strict version would bracket the write with `DIS_AIRT` and `EN_AIRT`, which delay interrupts for the few microseconds the write takes.
 - **A copy of a structure is not atomic.** `MapInputs` may be interrupted by OB30 halfway through reading `SimInputs`, so two signals can come from two different 10 ms instants. The logic is written so that no decision depends on two simulated signals being from the same instant.
 
@@ -139,12 +141,12 @@ State machines are `CASE` on an `Int` state with **named constants** (`UPPER_SNA
 
 | Mode | Behavior |
 |---|---|
-| **Auto** | Runs orders from the queue one after another |
+| **Auto** | Runs the current order; a second order waits for it (no queue, section 16) |
 | **Step** | Totes are handled automatically; the pick cycle starts only on each `cmdStep`. For commissioning |
 | **Manual** | The operator drives conveyors, stops and clamps from `CellCmd`. Interlocked: no clamp without a tote present. The robot is not enabled |
 | **Stop** | All motion stops, the robot is aborted if it is moving, the order is held. Returning to Auto resumes it |
 
-Modes are requested through `CellCmd.reqMode`. A mode change is accepted only when no robot move is in flight.
+Modes are requested through `CellCmd.reqMode`. A mode change is accepted only when no robot move is in flight, except Stop, which is always accepted (see "Mode rule as built" below).
 
 **Pause conditions** override Auto and Step. They never interrupt a robot move already in flight; they block the *next* pick cycle, and totes stay clamped:
 
@@ -250,17 +252,17 @@ The latch sets when `isLightCurtainClear` or `isDoorClosed` is `FALSE` (a broken
 
 | Brief | Where it is implemented |
 |---|---|
-| FR-01 order execution | `ExecuteOrder`, `ControlPosition`, `OrderQueue` |
+| FR-01 order execution | `ExecuteOrder`, `ControlPosition` (no `OrderQueue`) |
 | FR-02 pick cycle | `RunPickCycle`, `HandleVision`, `HandleRobot`, `ClassifyWeight` |
 | FR-03 to FR-06 | the result table in section 7 |
 | FR-07 link and robot faults | `HandleVision`, `HandleRobot`, pause conditions in `ControlCell` |
-| FR-08 metrics | `CollectMetrics` |
+| FR-08 metrics | Not built (section 16); the counters of `ExecuteOrder` stand in |
 | FR-09 modes | `ControlCell` |
 | Safety baseline | `GuardSafety`, `ControlCell` |
 
 ## 9. Weight check
 
-Unit weight `w` comes from `Products` for the order's product. The scale rise `d` after the place is classified by `ClassifyWeight`:
+Unit weight `w` is the constant `UNIT_WEIGHT_G` (250 g) of `ControlCell`; there is no `Products` table (section 16). The scale rise `d` after the place is classified by `ClassifyWeight`:
 
 | Result | Condition |
 |---|---|
@@ -272,6 +274,8 @@ Unit weight `w` comes from `Products` for the order's product. The scale rise `d
 `MapInputs` filters the scale with a short moving average, and the pick cycle waits for the reading to settle before it classifies.
 
 ## 10. Alarms
+
+> **Not built (section 16); the design is kept below.** In this build the counters of `ExecuteOrder`, the pause reason and the fault codes show the same events.
 
 One `Program_Alarm` instance per fault, with the tote ID or order ID as associated values. Alarm texts are kept in the PLC alarm text lists.
 
@@ -289,6 +293,8 @@ One `Program_Alarm` instance per fault, with the tote ID or order ID as associat
 | `SafeStop` | Safe-stop latch set | none |
 
 ## 11. Metrics
+
+> **Not built (section 16); the definitions are kept as the design.** Only the counters of `ExecuteOrder` exist. `cmdClearMetrics` is still a member of `CellCmd` but nothing reads it.
 
 | Metric | Definition |
 |---|---|
@@ -319,7 +325,7 @@ All are global constants in the tag table `TagsConfig`; the values below are thi
 
 ## 13. Tests
 
-Each acceptance test of the brief is driven from `SimControl` and `CellCmd` in a watch table. No external program is needed.
+Each acceptance test of the brief is driven from `SimControl` and `CellCmd` in a watch table. No external program is needed. **Nothing has been run yet** (S7-PLCSIM is not installed). AT-08, the 30-minute run, and the metrics watch table are dropped (section 16); the rest is still the plan.
 
 | Test | How it is provoked |
 |---|---|
@@ -338,7 +344,7 @@ A saved **Trace** records the robot handshake bits and the pick-cycle state thro
 
 ## 14. Open questions for review
 
-Each has a default this draft already follows. Say which to change.
+Each has a default this draft already follows. All nine were accepted; 7 and 8 became moot when metrics and products were left out (section 16).
 
 1. **How "next candidate" works (FR-03).** The brief's `RES` carries only the *best* candidate, and three candidates do not fit in 48 characters. **Default:** `REQ` carries a `rank` (1 to 3). Rank 1 means "take a fresh image, return the best". Rank 2 or 3 means "return the 2nd or 3rd best of the image you already took". `RES` carries the candidate count and the rank it answers.
 2. **A candidate scoring below 60 (FR-02).** The brief says a candidate needs a score of 60 or more but not what happens otherwise. **Default:** candidates are ranked by score, so if the best is below 60 all are. That counts as "no candidate" (FR-06).
@@ -356,7 +362,7 @@ These rest on documentation or memory, not on a compile in V21:
 
 - ~~`Chars_TO_Strg` and `Strg_TO_Chars`~~ (telegrams are `Array[0..47] of Char`, parsed as `String`). **Compiles in V21** (spike file `TestFunctions.scl`, 2026-11-23). Behavior on a running CPU is not yet checked.
 - ~~The millisecond counter function (`TIME_TCK`)~~ for the metrics. **Compiles in V21**, same spike file; runtime behavior not yet checked.
-- `Program_Alarm`: the number of associated values, and one instance per alarm.
+- ~~`Program_Alarm`: the number of associated values, and one instance per alarm.~~ Moot: alarms are not built (section 16).
 - Whether S7-PLCSIM runs a CPU with central I/O modules configured. The real-I/O branch needs real `%I`/`%Q` addresses to compile, so the rack carries a digital input, a digital output and an analog input module (types chosen in the hardware catalog in Phase 3).
 - ~~Whether moving a block between source files and generated blocks keeps comments and the optimized-access attribute.~~ **Yes** for import: comments, optimized access and start values survived (checked 2026-11-23). The export back also keeps them (see below).
 
@@ -373,7 +379,7 @@ The project began as a way to learn TIA Portal in about 20 hours and had grown w
 
 | Phase | Built | Dropped |
 |---|---|---|
-| 4 Vision | `REQ`, `RES` and `LIF` telegrams, sequence and rank check, 1 s timeout, heartbeat and link status, the vision simulator | A ring buffer of eight slots (one slot per direction instead, see `interface_spec.md` section 8), `VisionLog`, the low-score and no-candidate rates |
+| 4 Vision | `REQ`, `RES` and `LIF` telegrams, sequence and rank check, 1 s timeout, heartbeat and link status, the vision simulator | A ring buffer of eight slots (one slot per direction instead, see `interface_spec.md` section 8), `VisionLog` |
 | 5 Order | One order at a time, `HandleRobot`, `RunPickCycle`, `ExecuteOrder`: retry with rank 2 and 3 after a missed grasp, dropped item, double pick with the manual-check lamp, a new source tote when one runs empty | The order queue, `Products`, the reports to the warehouse system, `Metrics` |
 | 6 Safety | `GuardSafety` in LAD: a latch that stops the cell when the light curtain or the door opens and restarts only when both are closed and a reset is commanded | |
 | 7 and 8 | One recorded demonstration run and a demo script in the README | `CollectMetrics`, `ReportAlarms`, the 30-minute test, the full test report |

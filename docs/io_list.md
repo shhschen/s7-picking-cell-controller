@@ -1,6 +1,6 @@
 # I/O list
 
-> **Status: Phase 2 design, reviewed 2026-11-21.** Every signal of the cell controller, with its tag name and meaning. Addresses are proposals; they are fixed in Phase 3 when the rack is configured. Tag names follow Siemens' style guide: `lowerCamelCase`, Booleans read as `is…`, commanded actuators start with `cmd`. All of these go through the tag table with comments, and the control logic uses no absolute address.
+> **Status: the Phase 2 design (reviewed 2026-11-21), kept up to date for the build.** Every signal of the cell controller, with its tag name and meaning. The addresses are those of the rack configured in Phase 3 (`src/plc_tags.tsv`). Tag names follow Siemens' style guide: `lowerCamelCase`, Booleans read as `is…`, commanded actuators start with `cmd`. All of these go through the tag table with comments, and the control logic uses no absolute address.
 
 ## 1. Field I/O (central modules)
 
@@ -63,9 +63,10 @@ Telegram formats are in [`interface_spec.md`](interface_spec.md) sections 3 to 5
 
 | Member | Type | Meaning |
 |---|---|---|
-| `toVision.slots`, `head`, `tail` | `Array[0..7] of typeTelegram`, `DInt`, `DInt` | Telegrams from the PLC |
-| `fromVision.slots`, `head`, `tail` | same | Telegrams from the vision simulator |
-| `toVisionOverruns`, `fromVisionOverruns` | `DInt` | Telegrams lost to a full buffer |
+| `toVision`, `fromVision` | `typeTelegramChannel` | One slot per direction: `text` (`String[48]`), `sentCount` and `readCount` (`DInt`) |
+| `lastSent`, `lastReceived` | `String[48]` | The last telegram sent and the last one taken in, for the watch table |
+| `malformedTelegrams`, `staleTelegrams`, `visionTimeouts` | `DInt` | Counters (`interface_spec.md` section 6) |
+| `linkUp` | Bool | The heartbeat was seen within the last 3 s |
 
 ## 5. Operator commands (`CellCmd`)
 
@@ -76,8 +77,8 @@ Written from a watch table. The HMI is a stretch goal.
 | `reqMode` | `Int` | `0` Stop, `1` Auto, `2` Step, `3` Manual |
 | `cmdStep` | Bool | In Step mode, run one pick cycle. Set to `TRUE`; the logic clears it |
 | `cmdReset` | Bool | Reset a safe stop or a robot fault. Set to `TRUE`; the logic clears it |
-| `cmdClearMetrics` | Bool | Zero the metrics. Cleared by the logic |
-| `cmdAddOrder` | Bool | Append `newOrder` to the queue. Cleared by the logic |
+| `cmdClearMetrics` | Bool | Zero the metrics. **Not used:** metrics are not built (architecture section 16); the member is still in the UDT |
+| `cmdAddOrder` | Bool | Take `newOrder` when the cell is free (there is no queue). The logic clears it once the order is taken or refused |
 | `newOrder.orderId`, `.quantity` | `DInt`, `Int` | The order to add |
 | `newOrder.productId` | `String[12]` | Any ID that is not empty. There is no `Products` table in this build: every item weighs 250 g (a constant of `ControlCell`) |
 | `manSrcInConveyor`, `manSrcOutConveyor`, `manSrcStop`, `manSrcClamp`, `manOrdInConveyor`, `manOrdOutConveyor`, `manOrdStop`, `manOrdClamp` | Bool | Manual-mode requests for the matching outputs, subject to the interlocks |
