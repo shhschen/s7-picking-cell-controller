@@ -25,7 +25,7 @@ flowchart TB
   subgraph OB1["OB1 MainCycle, every scan: MapInputs, ControlCell, MapOutputs"]
     direction TB
     MI["MapInputs<br/>field or simulated inputs in"] --> GS
-    subgraph CC["ControlCell, the supervisor"]
+    subgraph CC["ControlCell, the supervisor: modes, outputs, status, and it calls these blocks"]
       direction TB
       GS["GuardSafety (LAD)<br/>safe-stop latch"]
       EO["ExecuteOrder<br/>what to do next"]
@@ -39,6 +39,7 @@ flowchart TB
       RP --> HV
       RP --> HR
     end
+    CC --> MO["MapOutputs<br/>outputs out to field or simulation"]
   end
 
   SI[("SimInputs")]
@@ -63,12 +64,12 @@ flowchart TB
   classDef ctl fill:#dbeafe,stroke:#1d4ed8,color:#000
   classDef sim fill:#fef3c7,stroke:#b45309,color:#000
   classDef data fill:#e5e7eb,stroke:#4b5563,color:#000
-  class MI,GS,EO,RP,CP,HV,HR ctl
+  class MI,MO,GS,EO,RP,CP,HV,HR ctl
   class SP,SR,SV sim
   class SI,RI,VL data
 ```
 
-Blue is control logic, yellow is simulation, grey is a global data block.
+Blue is control logic, yellow is simulation, grey is a global data block. `ControlCell` is a function block that contains the blocks drawn inside its box: it calls each of them once per scan, in the order `GuardSafety`, `ExecuteOrder`, `RunPickCycle`, `HandleVision`, `HandleRobot`, then the two `ControlPosition` instances. The arrows inside the box show who gives work to whom, not the call order.
 
 | Block | Role |
 |---|---|
