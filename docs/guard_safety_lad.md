@@ -1,6 +1,6 @@
 # GuardSafety in LAD
 
-> **Status: Phase 6, batch 6a. Written as a guide; the block is built by hand in TIA Portal and has not been compiled yet.** `GuardSafety` is the one block of this project written in ladder logic (LAD), because an interlock with a latch reads naturally as contacts and coils. Everything else is SCL. TIA Portal can export a LAD block only as XML, so the repository keeps the logic here as text and, once the block works, as an exported file.
+> **Status: Phase 6, batch 6a. The block is built by hand in TIA Portal and compiles, with `ControlCell` calling it (steps 29 and 30 of [`build_order.md`](build_order.md)). It has not been run: S7-PLCSIM is not installed, so the tests in section 6 are still to do.** `GuardSafety` is the one block of this project written in ladder logic (LAD), because an interlock with a latch reads naturally as contacts and coils. Everything else is SCL. TIA Portal can export a LAD block only as XML, so the repository keeps the logic here as text and, once the block works, as an exported file.
 
 **This is a baseline that shows the sequence, not a safety function.** A real cell implements the guard logic in a safety PLC or a safety relay with rated devices, and the CPU used here is a standard one in a simulator. The README says so.
 

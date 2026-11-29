@@ -162,23 +162,21 @@ stateDiagram-v2
   [*] --> IDLE
   IDLE --> REQUEST_VISION : start
   REQUEST_VISION --> WAIT_VISION : REQ sent
-  WAIT_VISION --> EVALUATE : valid RES
-  WAIT_VISION --> DONE : no RES in 1 s, result VISION_FAULT
-  EVALUATE --> DONE : count 0 or score under 60, result NO_CANDIDATE
-  EVALUATE --> SEND_PICK : usable candidate
-  SEND_PICK --> WAIT_PICK_ACK : PickRequest set
-  WAIT_PICK_ACK --> WAIT_PICK_DONE : PickAck
-  WAIT_PICK_DONE --> DONE : vacuum not OK, result MISSED
-  WAIT_PICK_DONE --> SEND_PLACE : vacuum OK
-  SEND_PLACE --> WAIT_PLACE_DONE : PlaceRequest set
-  WAIT_PLACE_DONE --> DONE : vacuum lost, result DROPPED
-  WAIT_PLACE_DONE --> SETTLE_SCALE : PlaceDone
-  SETTLE_SCALE --> CHECK_WEIGHT : scale stable
-  CHECK_WEIGHT --> DONE : result PICKED, DROPPED, DOUBLE or WEIGHT_MISMATCH
+  REQUEST_VISION --> DONE : link down, result VISION_FAULT
+  WAIT_VISION --> SEND_PICK : valid RES, score 60 or more
+  WAIT_VISION --> DONE : count 0 or score under 60, result NO_CANDIDATE
+  WAIT_VISION --> DONE : no RES in time, result VISION_FAULT
+  SEND_PICK --> WAIT_PICK : pick requested
+  WAIT_PICK --> SEND_PLACE : pick done, vacuum OK
+  WAIT_PICK --> DONE : pick done, vacuum not OK, result MISSED
+  SEND_PLACE --> WAIT_PLACE : place requested
+  WAIT_PLACE --> SETTLE : place done, vacuum OK
+  WAIT_PLACE --> DONE : vacuum lost, result DROPPED
+  SETTLE --> DONE : after 500 ms the rise is classified, result PICKED, DOUBLE, DROPPED or WEIGHT_MISMATCH
   DONE --> IDLE : result read by ExecuteOrder
 ```
 
-A robot fault or a robot step timeout in any state also goes to `DONE` with result `ROBOT_FAULT`. Result codes (the numbers are the same in `RunPickCycle` and `ExecuteOrder`):
+The diagram is as built (batch 5a). The first design drew separate states for the acknowledgments (`WAIT_PICK_ACK`, `WAIT_PICK_DONE`, `WAIT_PLACE_DONE`), for the evaluation of the vision answer (`EVALUATE`) and for the weight check (`CHECK_WEIGHT`); the code merges them, because `HandleRobot` and `HandleVision` already run the handshakes and the timeouts. In `SEND_PICK`, `WAIT_PICK`, `SEND_PLACE` and `WAIT_PLACE`, a robot fault ends the cycle with `ROBOT_FAULT`, and a robot that loses its enable (or does not answer within the 8 s guard) ends it with `ABORTED`. Result codes (the numbers are the same in `RunPickCycle` and `ExecuteOrder`):
 
 | Code | Name | Meaning |
 |---|---|---|
@@ -193,24 +191,25 @@ A robot fault or a robot step timeout in any state also goes to `DONE` with resu
 | 8 | `PR_WEIGHT_MISMATCH` | The rise fits no band |
 | 9 | `PR_ABORTED` | The robot was stopped without a fault (enable dropped); added in batch 5a |
 
-As built (batch 5a), `RunPickCycle` merges `EVALUATE` into `WAIT_VISION` and `CHECK_WEIGHT` into `SETTLE_SCALE`, and has no robot wiring of its own: it takes the outputs of `HandleVision` and `HandleRobot` as inputs and `ControlCell` connects them. If the vision link is down at the start it ends at once with `VISION_FAULT`. A vacuum that is fine while the scale shows no rise is also `DROPPED`.
+`RunPickCycle` has no robot or vision wiring of its own: it takes the outputs of `HandleVision` and `HandleRobot` as inputs and `ControlCell` connects them. If the vision link is down at the start it ends at once with `VISION_FAULT`. A vacuum that is fine while the scale shows no rise is also `DROPPED`.
 
 **A pick cycle that starts after a success, a drop, a double pick or a fault always asks for a fresh image** (`rank` 1). Only a retry after a missed grasp asks for the next-ranked candidate of the same image. See `interface_spec.md` section 3.
 
 ### Order execution (`ExecuteOrder`)
 
-States: `IDLE`, `REQUEST_TOTES`, `WAIT_TOTES`, `PICKING`, `RELEASE_SOURCE`, `FINISH`, `FLAGGED_FINISH`. It takes the oldest `QUEUED` order, requests and clamps a source tote and an order tote, and starts pick cycles until the scale confirms the quantity. Each result is handled as follows.
+States as built: `IDLE`, `GET_TOTES`, `PICKING`, `RELEASE_SOURCE`, `FINISH`, `FLAGGED_FINISH`. The first design had `REQUEST_TOTES` and `WAIT_TOTES`; the code merges them into `GET_TOTES`. It takes the one order given by `CellCmd.cmdAddOrder` (there is no queue and no `QUEUED` state, see section 16), requests and clamps a source tote and an order tote, and starts pick cycles until the number of items reaches the quantity. Each result is handled as follows. Alarms (`Program_Alarm`) and the `WcsLog` report are left out (section 16): the counters and `CellStatus` show what happened.
 
-| Result | Action | Counter | Alarm |
-|---|---|---|---|
-| `PICKED` | Count one item; reset all streaks | `picks` | none |
-| `MISSED` (FR-03) | Retry with the next-ranked candidate; after **3 consecutive misses**, or when no next candidate exists, request a fresh image | `misses` | after 3 consecutive misses |
-| `DROPPED` (FR-04) | Count it, request a fresh image, continue | `drops` | yes |
-| `DOUBLE` (FR-05) | If the order still needs two items, count two. If it would overshoot, flag the order tote for manual check, release both totes, send the order tote to the outfeed with reason `OVERSHOOT`, finish the order as `FLAGGED` | `doublePicks` | yes, on overshoot |
-| `NO_CANDIDATE` (FR-06) | Request again, up to **two** more times. Still nothing: declare the source tote **empty**, release it, write a report to `WcsLog`, request the next source tote if the order is not complete | `noCandidate`, `emptyTotes` | yes, on empty |
-| `VISION_FAULT` (FR-07) | The supervisor pauses; picking resumes automatically when a valid `RES` arrives. The cycle restarts with a fresh image. A late `RES` is discarded | `visionTimeouts` | yes |
-| `ROBOT_FAULT` (FR-07) | Alarm with `FaultCode`, `Abort`, wait for the operator's `Reset`, resume with a fresh image | `robotFaults` | yes |
-| `WEIGHT_MISMATCH` | Treated as an unclassifiable result: order tote flagged, order finished as `FLAGGED` with reason `WEIGHT` | `weightMismatches` | yes |
+| Result | Action as built | Counter |
+|---|---|---|
+| `PICKED` | Count one item; reset all streaks | `statPicks` |
+| `MISSED` (FR-03) | Retry with the next-ranked candidate of the same image; after **3 consecutive misses**, or when the rank would pass 3, request a fresh image | `statMisses` |
+| `DROPPED` (FR-04) | Count it, request a fresh image, continue | `statDrops` |
+| `DOUBLE` (FR-05) | Count two items. If that is more than the order needs, flag the order tote (the manual-check lamp lights), release both totes and finish the order as flagged (`FLAGGED_FINISH`). There is no outfeed reason code | `statDoublePicks`, `statOrdersFlagged` |
+| `NO_CANDIDATE` (FR-06) | Ask for a fresh image again. After **3 empty fresh images in a row** (the first and two more), declare the source tote **empty**, release it and request the next one. Only an answer to a fresh image (rank 1) counts: a rank 2 or 3 answer only means the image had no further candidate | `statNoCandidates`, `statEmptyTotes` |
+| `VISION_FAULT` (FR-07) | The pick cycle ends, the pause reason is 2 and the next cycle starts when the vision link is ready again, with a fresh image. A late `RES` is discarded by `HandleVision` | `statVisionFaults` |
+| `ROBOT_FAULT` (FR-07) | The next cycle waits until `HandleRobot` is ready again (its abort and reset sequence, with the operator's reset), then asks for a fresh image | `statRobotFaults` |
+| `WEIGHT_MISMATCH` | Treated as an unclassifiable result: the order tote is flagged and the order finishes as flagged | `statWeightMismatches`, `statOrdersFlagged` |
+| `ABORTED` | The robot was stopped without a fault (safe stop, or a mode change to Stop). A fresh image is asked for; nothing is counted | none |
 
 ### Tote position (`ControlPosition`)
 
