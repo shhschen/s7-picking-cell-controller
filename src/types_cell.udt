@@ -41,12 +41,12 @@ VERSION : 0.1
       reqMode : Int;   // 0 Stop, 1 Auto, 2 Step, 3 Manual
       cmdStep : Bool;   // Step mode: run one pick cycle; the logic clears it
       cmdReset : Bool;   // reset a safe stop or a robot fault; the logic clears it
-      cmdClearMetrics : Bool;   // zero the metrics; the logic clears it
-      cmdAddOrder : Bool;   // append newOrder to the queue; the logic clears it
+      cmdClearMetrics : Bool;   // not used: the metrics are not part of this build
+      cmdAddOrder : Bool;   // take newOrder when the cell is free (no queue); the logic clears it once the order is taken or refused
       newOrder : Struct
          orderId : DInt;
          quantity : Int;
-         productId : String[12];   // must match a product in Products
+         productId : String[12];   // any text that is not empty; there is no Products table in this build
       END_STRUCT;
       manSrcInConveyor : Bool;   // Manual mode requests, subject to the interlocks
       manSrcOutConveyor : Bool;
