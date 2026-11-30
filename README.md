@@ -2,7 +2,7 @@
 
 An S7-1500 **cell controller for a goods-to-person robotic piece-picking station**, written in SCL for TIA Portal V21. It brings source and order totes in and out, asks a vision system where to pick, tells a robot to execute the pick, checks the result on a scale, and is meant to recover on its own from the ways picking fails.
 
-Everything runs in simulation, with no hardware. The robot, the vision system, the conveyors, the clamps and the scale are simulated by blocks in the project. They answer through the same signals and telegrams a real device would use, so the control logic does not know it is talking to a simulation.
+Everything is designed to run in simulation, with no hardware. The robot, the vision system, the conveyors, the clamps and the scale are simulated by blocks in the project. They answer through the same signals and telegrams a real device would use, so the control logic does not know it is talking to a simulation.
 
 ## Status
 
@@ -18,7 +18,7 @@ This README will say so until that changes.
 
 ## How the blocks fit together
 
-Two organization blocks do all the work. **OB1** runs the control logic on every scan. **OB30** runs the simulated devices every 10 ms. They never write the same variable: the blocks talk through global data blocks, and every variable has exactly one writing OB. The control logic only sees `CellIn` and `CellOut`, and the robot and the vision system through `RobotIf` and `VisionLink`, as if they were real devices.
+Two organization blocks do all the work. **OB1** runs the control logic on every scan. **OB30** runs the simulated devices every 10 ms. They never write the same variable: the blocks talk through global data blocks, and every variable has exactly one writing OB. There are two exceptions: the operator's command bits are set from outside and cleared by one OB, and `FaultLog` can be written from several OBs (`docs/architecture.md`, section 6). The control logic only sees `CellIn` and `CellOut`, and the robot and the vision system through `RobotIf` and `VisionLink`, as if they were real devices.
 
 ```mermaid
 flowchart TB
@@ -82,22 +82,40 @@ Blue is control logic, yellow is simulation, grey is a global data block. `Contr
 | `ControlPosition` | One tote position: request, arrival, stop, clamp, release. Used twice |
 | `GuardSafety` | The light-curtain and door interlock in ladder logic: a latch that restarts only when both guards are closed and a reset is given |
 | `SimulatePlant`, `SimulateRobot`, `SimulateVision` | The simulated devices, with settable failure rates and fault injection in `SimControl` |
-| Helper blocks | `ClassifyWeight`, the telegram functions (`ParseNumber`, `BuildReq`, `BuildRes`, `BuildLif`), `GenerateRandom`, `DebounceSignal`, `WriteFaultLog` |
+| Helper blocks | `ClassifyWeight`, the telegram functions (`ParseNumber`, `BuildReq`, `BuildRes`, `BuildLif`, `PadText`, `FormatSigned`), `FormatDigits`, `GenerateRandom`, `DebounceSignal`, `SimulatePosition`, `WriteFaultLog` |
 | OB100, OB80, OB82, OB86, OB121 | Startup and the fault OBs. They only write to `FaultLog`, which keeps the CPU in RUN |
 
 ## Trying it (not yet done)
 
 These are the steps the design is built for. They have not been run.
 
-1. Import the sources in the order of [`docs/build_order.md`](docs/build_order.md), create the OBs and `GuardSafety` as described there, and download to S7-PLCSIM.
+1. Import the sources in the order of [`docs/build_order.md`](docs/build_order.md), create the OBs and `GuardSafety` as described there, and download to S7-PLCSIM. Read the note under step 9 first: `src/control_cell.scl` is the final version, while the order in `build_order.md` was followed with an earlier version of it from the git history.
 2. In a watch table, set `CellCmd.reqMode` to 1 (Auto), fill `CellCmd.newOrder` (order ID, quantity, and any product ID that is not empty, for example `P1`) and set `CellCmd.cmdAddOrder`.
-3. Watch `CellStatus`: the order state, the pick-cycle state, the pause reason and the items picked.
+3. Watch `CellStatus`: the order state, the pick-cycle state, the pause reason and the items picked. The state numbers are listed in `docs/io_list.md` section 8. Two things are not in `CellStatus`: the counters (`InstControlCell.instExec.statPicks` and the others, `docs/architecture.md` section 7) and the robot's fault code (`InstControlCell.instRobot.faultCode`).
 4. Provoke a failure from `SimControl`: `forceNextOutcome` for a missed grasp, a drop or a double pick; `visionExtraDelayMs` or `visionLinkEnabled` for vision faults; `injectRobotFault` for a robot fault; `simLightCurtainBroken` for the safe stop.
+
+## Terms
+
+| Term | Meaning |
+|---|---|
+| TIA Portal, S7-PLCSIM | Siemens' engineering software, and its simulator for S7 CPUs |
+| OB, FB, FC, DB | Organization block (a program entry point called by the CPU, such as the main cycle OB1), function block (has its own memory), function (no memory), data block |
+| Instance DB | The data block that holds the memory of one call of a function block |
+| UDT | User data type: a named structure |
+| SCL, LAD | Siemens' Structured Text and ladder logic, two of the IEC 61131-3 languages TIA Portal offers |
+| `REQ`, `RES`, `LIF` | The three telegram types of the vision link: the request, the response and the heartbeat (`docs/interface_spec.md`) |
+| `Program_Alarm` | The Siemens instruction that raises an alarm with associated values (not used in this build) |
+| HMI | Human-machine interface: an operator screen (not part of this build) |
+| WCS | Warehouse control system: the software above the cell that releases the orders |
+| Tote | A container that moves on the conveyors |
+| FR-nn, AT-nn, EX-01 | The requirements and acceptance tests, defined in [`docs/requirements.md`](docs/requirements.md) |
+| Phase, batch | The stages of the build and its groups of files; see [`docs/build_order.md`](docs/build_order.md) |
 
 ## Where to read
 
 | File | What it holds |
 |---|---|
+| [`docs/requirements.md`](docs/requirements.md) | What the controller must do: the functional requirements FR-01 to FR-09, the acceptance tests AT-01 to AT-08, and what this build leaves out |
 | [`docs/architecture.md`](docs/architecture.md) | Layers, the simulation boundary, the blocks, the state machines, the design decisions |
 | [`docs/interface_spec.md`](docs/interface_spec.md) | The telegrams and handshakes between the PLC, the robot and the vision system |
 | [`docs/io_list.md`](docs/io_list.md) | Every signal, with address and direction |
@@ -107,7 +125,7 @@ These are the steps the design is built for. They have not been run.
 
 ## Repository layout
 
-- `src/` holds the block sources as text: UDTs (`.udt`), data blocks (`.db`) and SCL blocks (`.scl`), plus the PLC tag list (`plc_tags.tsv`) and `organization_blocks.scl`, the text of the organization blocks as TIA exports them. Import them with **External source files**, **Generate blocks from source**. The one ladder-logic block, `GuardSafety`, cannot be written as source text; `docs/guard_safety_lad.md` describes it.
+- `src/` holds the block sources as text: UDTs (`.udt`), data blocks (`.db`) and SCL blocks (`.scl`), plus the PLC tag list (`plc_tags.tsv`), which is pasted into a TIA tag table. Import the block sources with **External source files**, **Generate blocks from source**. `organization_blocks.scl` is the text of the seven organization blocks for reference: they are created in TIA Portal and the code is pasted in, not imported (`docs/ob_setup.md`). The one ladder-logic block, `GuardSafety`, cannot be written as source text; `docs/guard_safety_lad.md` describes it, and no export of the block is in the repository.
 - `docs/` holds the design documents.
 
 The TIA Portal project itself is binary and cannot be compared line by line, so the text sources in `src/` are the reference for reading and reviewing the code. The finished project will be added to this repository as a TIA Portal archive (`.zap21`) once it has been run in S7-PLCSIM; until then the repository holds the sources and documents only.

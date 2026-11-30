@@ -1,11 +1,6 @@
-# Python caches, and the leftover virtual environment of the removed tools/ folder
-tools/.venv/
-__pycache__/
-*.pyc
-
 # The raw TIA Portal project file and zip files stay out; the finished project is added as a .zap21 archive
 *.ap21
 *.zip
 
-# Generated reading copies of the docs (md_to_html.py); GitHub renders the Markdown
+# Generated reading copies of the docs; GitHub renders the Markdown
 docs/*.html

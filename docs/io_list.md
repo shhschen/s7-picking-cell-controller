@@ -76,7 +76,7 @@ Written from a watch table. The HMI is a stretch goal.
 |---|---|---|
 | `reqMode` | `Int` | `0` Stop, `1` Auto, `2` Step, `3` Manual |
 | `cmdStep` | Bool | In Step mode, run one pick cycle. Set to `TRUE`; the logic clears it |
-| `cmdReset` | Bool | Reset a safe stop or a robot fault. Set to `TRUE`; the logic clears it |
+| `cmdReset` | Bool | Reset a safe stop, a robot fault or a tote-position fault. Set to `TRUE`; the logic clears it at the end of the scan, so it is a one-scan pulse that each block takes only in the state where it waits for a reset (architecture section 7) |
 | `cmdClearMetrics` | Bool | Zero the metrics. **Not used:** metrics are not built (architecture section 16); the member is still in the UDT |
 | `cmdAddOrder` | Bool | Take `newOrder` when the cell is free (there is no queue). The logic clears it once the order is taken or refused |
 | `newOrder.orderId`, `.quantity` | `DInt`, `Int` | The order to add |
@@ -88,7 +88,7 @@ In Auto and Step the `man…` bits are ignored: `ExecuteOrder` (batch 5b) drives
 
 ## 6. Simulation control (`SimControl`)
 
-Written from a watch table to provoke the failures of the acceptance tests. Defaults are what the brief gives, or this draft's proposal where marked.
+Written from a watch table to provoke the failures of the acceptance tests. Defaults are what `requirements.md` gives, or this draft's proposal where marked.
 
 | Member | Type | Default | Meaning |
 |---|---|---|---|
@@ -104,11 +104,11 @@ Written from a watch table to provoke the failures of the acceptance tests. Defa
 | `visionNoCandidateRatePct` | `Int` | 0 (proposed) | No candidate although items remain |
 | `visionLowScoreRatePct` | `Int` | 0 (proposed) | Candidates scored 20 to 59 |
 | `sourceToteItems` | `Int` | 50 (proposed) | Items on the next source tote (AT-03 uses 6) |
-| `sourceItemWeightG` | `Int` | 250 (proposed) | Unit weight of the items on the next source tote; matches product `PRD-A`. The scale rises by this much per item placed |
+| `sourceItemWeightG` | `Int` | 250 (proposed) | Unit weight of the items on the next source tote; matches the constant `UNIT_WEIGHT_G` of `ControlCell`. The scale rises by this much per item placed |
 | `toteArrivalMs` | `Int` | 3000 | Time from a tote request to its arrival |
 | `scaleNoiseG` | `Int` | 2 | Scale noise, ± grams |
 | `simLightCurtainBroken`, `simDoorOpen` | Bool | `FALSE` | Break a guard (AT-07) |
-| `randomSeed` | `DInt` | fixed | Seed for the random generator, so runs repeat |
+| `randomSeed` | `DInt` | fixed | Seed for the random generator, so runs repeat. It is read on the first call after a restart only: changing it while the CPU runs has no effect |
 
 ## 7. Simulation state (`SimInputs`, not mapped into `CellIn`)
 
@@ -123,8 +123,18 @@ Written from a watch table to provoke the failures of the acceptance tests. Defa
 | Member | Type | Meaning |
 |---|---|---|
 | `mode` | `Int` | The mode in effect |
-| `orderState`, `pickCycleState` | `Int` | Current state constants |
+| `orderState`, `pickCycleState`, `srcPositionState`, `ordPositionState` | `Int` | Current state constants of the order, the pick cycle and the two tote positions |
 | `pauseReason` | `Int` | `0` none, `1` starved, `2` vision, `3` robot, `4` safety |
 | `activeOrderId` | `DInt` | The order being executed |
 | `itemsPicked` | `Int` | Items confirmed so far for it |
 | `lastResult` | `Int` | The last pick-cycle result code |
+
+The state members hold the numbers of the named constants in the blocks (`VAR CONSTANT`). The tables below copy them (checked 2026-11-30); the result codes are in `architecture.md` section 7.
+
+| Member | Values |
+|---|---|
+| `mode` | 0 Stop, 1 Auto, 2 Step, 3 Manual |
+| `orderState` | 0 `EO_IDLE`, 10 `EO_GET_TOTES`, 20 `EO_PICKING`, 30 `EO_RELEASE_SOURCE`, 40 `EO_FINISH`, 45 `EO_FLAGGED_FINISH` |
+| `pickCycleState` | 0 `PC_IDLE`, 10 `PC_REQUEST_VISION`, 20 `PC_WAIT_VISION`, 30 `PC_SEND_PICK`, 40 `PC_WAIT_PICK`, 50 `PC_SEND_PLACE`, 60 `PC_WAIT_PLACE`, 70 `PC_SETTLE`, 90 `PC_DONE` |
+| `srcPositionState`, `ordPositionState` | 0 `POS_EMPTY`, 10 `POS_REQUESTED`, 20 `POS_ARRIVING`, 30 `POS_AT_STOP`, 40 `POS_CLAMPING`, 50 `POS_CLAMPED`, 60 `POS_RELEASING`, 70 `POS_LEAVING`, 80 `POS_MANUAL`, 90 `POS_FAULT` |
+| `stateOut` of `InstControlCell.instRobot` (not in `CellStatus`) | 0 `HS_DISABLED`, 10 `HS_WAIT_READY`, 20 `HS_IDLE`, 30 `HS_PICK_REQ`, 40 `HS_WAIT_PICKDONE`, 50 `HS_PICKED`, 60 `HS_PLACE_REQ`, 65 `HS_PLACE_DROP`, 70 `HS_ABORTING`, 80 `HS_WAIT_RESET`, 90 `HS_RESETTING` |

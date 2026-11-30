@@ -1,6 +1,6 @@
 # Architecture
 
-> **Status: the Phase 2 design (reviewed 2026-11-21; all nine defaults of section 14 accepted), with the differences of the build marked. Phases 3 to 6 are built and compile in TIA Portal; nothing has been run yet, because S7-PLCSIM is not installed.** Where the code differs from the design, the text says "as built" or "not built"; section 16 lists what the scope reduction of 2026-11-27 dropped. The blocks are written in the order of [`build_order.md`](build_order.md). Section 14 lists the choices the brief left open and the defaults taken. Companion documents: [`interface_spec.md`](interface_spec.md) (telegrams and handshakes) and [`io_list.md`](io_list.md) (every signal).
+> **Status: the Phase 2 design (reviewed 2026-11-21; all nine defaults of section 14 accepted), with the differences of the build marked. Phases 3 to 6 are built and compile in TIA Portal; nothing has been run yet, because S7-PLCSIM is not installed.** Where the code differs from the design, the text says "as built" or "not built"; section 16 lists what the scope reduction of 2026-11-27 dropped. The blocks are written in the order of [`build_order.md`](build_order.md). The requirements the controller was built against are in [`requirements.md`](requirements.md), where the `FR-nn` and `AT-nn` numbers used throughout are defined. Section 14 lists the choices the requirements left open and the defaults taken. Companion documents: [`interface_spec.md`](interface_spec.md) (telegrams and handshakes) and [`io_list.md`](io_list.md) (every signal).
 
 ## 1. Phase 0 decisions
 
@@ -46,7 +46,7 @@ flowchart LR
 ```
 
 - **One global constant, `SIM_ENABLE`,** selects where `MapInputs` reads from: the real `%I` tags or the `SimInputs` DB. `MapOutputs` writes the real `%Q` tags only when it is `FALSE`.
-- **The control logic never reads `%I` or `%Q` directly.** It sees only `CellIn` and `CellOut`. A cross-reference check at the end proves it: `%I` and `%Q` tags may be referenced only from `MapInputs` and `MapOutputs`.
+- **The control logic never reads `%I` or `%Q` directly.** It sees only `CellIn` and `CellOut`. A cross-reference check at the end proves it: `%I` and `%Q` tags may be referenced only from `MapInputs` and `MapOutputs`. So far this was checked on the source text only (2026-11-30): none of the 19 tags of `src/plc_tags.tsv` is referenced as a global tag, that is as a bare quoted name, in any source file other than `io_map.scl` (members of the data blocks have the same names, but they are written with their DB, as in `"CellIn".isSrcTotePresent`). The check in TIA Portal's cross-reference list has not been made.
 - **The robot and vision links are not field I/O.** They are DBs (`RobotIf`, `VisionLink`) as if they were PROFINET I/O or a network connection. They do not go through `SIM_ENABLE`: the same DBs would be filled by a real driver.
 - **Identification data** (tote IDs) is not discrete I/O. It always comes from `SimInputs`, a documented limitation: a real cell would read a barcode reader.
 - **Why `MapInputs` is an FB, not an FC:** it holds state. It filters the scale reading and debounces the photo-eyes and clamp sensors. The guard inputs pass through undelayed. `MapOutputs` holds nothing and is an FC.
@@ -74,7 +74,7 @@ Names follow Siemens' *Programming Style Guide* (UpperCamelCase blocks, FCs and 
 | `MapInputs` | FB | SCL | Copies `%I` or `SimInputs` into `CellIn`. Scales and filters the scale reading |
 | `DebounceSignal` | FB | SCL | Symmetric debounce of one Boolean with an on/off delay timer. Four instances in `MapInputs`. Added in Phase 3 |
 | `MapOutputs` | **FC** | SCL | Copies `CellOut` to `%Q` when `SIM_ENABLE` is `FALSE`. An FC, not an FB as first planned: it has no state, so an instance DB would be empty. Changed in Phase 3 |
-| `ControlCell` | FB | SCL | Supervisor: modes, pause conditions, downtime reason, calls everything below |
+| `ControlCell` | FB | SCL | Supervisor: modes, the safe-stop pause reason, the outputs and the status, and the calls to everything below |
 | `ExecuteOrder` | FB | SCL | Takes the one order given by `cmdAddOrder` (no queue) and drives it to completion (FR-01); reacts to each pick result (FR-03 to FR-06) |
 | `RunPickCycle` | FB | SCL | One pick cycle: vision, robot, vacuum check, place, weight check (FR-02) |
 | `ControlPosition` | FB | SCL | One tote position: request, arrival, stop, clamp, release. Two instances: source and order |
@@ -113,7 +113,7 @@ Rows marked **not built** were part of the design and were dropped in the scope 
 | `Products` | `Array[0..4] of typeProduct` | Start values | **Not built.** Product ID and unit weight in grams; there is one product of 250 g, a constant of `ControlCell` |
 | `RobotIf` | `typeRobotInterface` | Both sides, one writer per member | The robot handshake: a `toRobot` and a `fromRobot` structure |
 | `VisionLink` | `typeVisionLink` | Both sides, one writer per member | One telegram slot per direction (to vision, from vision), with counters and the link status (`interface_spec.md` section 8) |
-| `SimInputs` | `typeSimInputs` | `SimulatePlant` and the two other simulators | The simulated field inputs |
+| `SimInputs` | `typeSimInputs` | `SimulatePlant` and `SimulateRobot` (`SimulateVision` only reads it) | The simulated field inputs |
 | `SimControl` | `typeSimControl` | Operator (watch table) | Failure rates, delays and fault injection for the tests |
 | `Metrics` | `typeMetrics` | `CollectMetrics` | **Not built.** The numbers of FR-08 |
 | `FaultLog` | `typeFaultLog`: 32 slots of `typeFaultRecord` (time in ms, source OB, code, detail), `nextIndex`, `totalCount` | OB100, OB80, OB82, OB86, OB121 through `WriteFaultLog` | System and program faults. Non-retentive, so a restart clears it; making it retentive is an option if the log should survive a restart |
@@ -128,14 +128,14 @@ OB30 interrupts OB1 at any point, so two OBs must never write the same variable.
 
 - `SimInputs`, `RobotIf.fromRobot`, and `text` and `sentCount` of `VisionLink.fromVision`: written only from OB30. OB30 also writes `toVision.readCount`.
 - `CellOut`, `RobotIf.toRobot`, `text` and `sentCount` of `VisionLink.toVision`, and the other members of `VisionLink` (counters, link status): written only from OB1. OB1 also writes `fromVision.readCount`.
-- `SimControl` and `CellCmd`: written only by the operator.
+- `SimControl` and `CellCmd`: set by the operator from a watch table or a screen. The logic only clears a command bit after using it, and always from one OB: `ControlCell` (OB1) clears `cmdReset`, `cmdStep` and `cmdAddOrder`, and `SimulateRobot` (OB30) clears `forceNextOutcome` and `injectRobotFault`.
 - **Telegram channels:** the sender writes the telegram into `text` first and adds 1 to `sentCount` last; the receiver reads `text` only when `sentCount` differs from `readCount`, then sets `readCount`. Each member has one writer. This is the single-slot form of the single-producer, single-consumer buffer first planned (a ring buffer of eight slots, dropped in section 16) and needs no locking.
 - **`FaultLog` has several writing OBs, an exception to the rule above.** OB100, OB80, OB82, OB86 and OB121 can interrupt each other or OB1 between two statements of `WriteFaultLog`. Two records may then land in the same slot and one is lost or mixed. This is accepted for a diagnostic log, with two limits: the slot is written before `nextIndex` advances, and `nextIndex` is checked against the array bounds before every use, so a collision can never write outside the array or stop the CPU. A strict version would bracket the write with `DIS_AIRT` and `EN_AIRT`, which delay interrupts for the few microseconds the write takes.
 - **A copy of a structure is not atomic.** `MapInputs` may be interrupted by OB30 halfway through reading `SimInputs`, so two signals can come from two different 10 ms instants. The logic is written so that no decision depends on two simulated signals being from the same instant.
 
 ## 7. State machines
 
-State machines are `CASE` on an `Int` state with **named constants** (`UPPER_SNAKE_CASE`), because TIA Portal has no enumeration type and a tag can hold any value of its base type. **Every `CASE` has an `ELSE`** that moves to a fault state.
+State machines are `CASE` on an `Int` state with **named constants** (`UPPER_SNAKE_CASE`), because TIA Portal has no enumeration type and a tag can hold any value of its base type. **Every `CASE` has an `ELSE`** that moves to a safe state. In the control blocks: `ControlPosition` and `HandleRobot` latch a fault, `RunPickCycle` ends the cycle with a robot fault, `ControlCell` goes to Stop, `ExecuteOrder` finishes the order and releases the totes, and `HandleVision` returns to idle.
 
 ### Cell modes (`ControlCell`)
 
@@ -148,14 +148,18 @@ State machines are `CASE` on an `Int` state with **named constants** (`UPPER_SNA
 
 Modes are requested through `CellCmd.reqMode`. A mode change is accepted only when no robot move is in flight, except Stop, which is always accepted (see "Mode rule as built" below).
 
-**Pause conditions** override Auto and Step. They never interrupt a robot move already in flight; they block the *next* pick cycle, and totes stay clamped:
+**Pause conditions** override Auto and Step. Except for the safe stop and Stop mode, they never interrupt a robot move already in flight; they block the *next* pick cycle, and totes stay clamped. The safe stop and Stop mode take the robot's enable away, and that aborts a move in flight:
 
-| Condition | Downtime reason |
+| Condition | Pause reason (`CellStatus.pauseReason`) |
 |---|---|
-| Waiting for a tote while an order is active | **Starved** |
-| Vision timeout or vision link down | **Vision** |
-| Robot `Fault` | **Robot** |
-| Safe-stop latch set | **Safety** |
+| Waiting for a tote while an order is active, or a tote position in fault | **Starved** (1) |
+| Vision link down (a timeout with the link up is a retry, see `VISION_FAULT` below) | **Vision** (2) |
+| The robot handshake is not ready: enable or ready awaited, an abort, a fault or a reset under way | **Robot** (3) |
+| Safe-stop latch set | **Safety** (4) |
+
+`ExecuteOrder` works out reasons 1 to 3, and only while the mode is Auto or Step, no pick cycle is under way, and the order is being picked, its totes are being fetched, or the empty source tote is being released (not while the order finishes): a cycle in progress is not a pause. While totes are fetched or the source tote is released the reason is always 1. While picking it checks a tote not clamped, then the vision link, then the robot. `ControlCell` shows reason 4 whenever the latch is set, in any mode, with or without an order. These are pause reasons, not downtime: nothing adds up time per reason, because the metrics are not built (section 16).
+
+**The reset** is the one-scan pulse `CellCmd.cmdReset`. The safe-stop latch, `HandleRobot` and both tote positions all read it, and each takes it only in the state where it waits for one: the latch when both guards are closed, `HandleRobot` in `HS_WAIT_RESET` (state 80), a tote position in `POS_FAULT`. `ControlCell` clears the bit at the end of the scan whether anyone used it or not. A pulse that arrives while none of them can use it is therefore lost, for example while the robot is still homing after an abort (`HS_ABORTING`, up to 10 s): give the reset again once the robot waits for it. The state of the handshake is `stateOut` of `InstControlCell.instRobot`. An edge-triggered reset is also what keeps a reset that stays set (forced in a watch table, for example) from restarting the cell by itself after a guard closes (`guard_safety_lad.md`).
 
 ### Pick cycle (`RunPickCycle`)
 
@@ -208,14 +212,14 @@ States as built: `IDLE`, `GET_TOTES`, `PICKING`, `RELEASE_SOURCE`, `FINISH`, `FL
 | `DROPPED` (FR-04) | Count it, request a fresh image, continue | `statDrops` |
 | `DOUBLE` (FR-05) | Count two items. If that is more than the order needs, flag the order tote (the manual-check lamp lights), release both totes and finish the order as flagged (`FLAGGED_FINISH`). There is no outfeed reason code | `statDoublePicks`, `statOrdersFlagged` |
 | `NO_CANDIDATE` (FR-06) | Ask for a fresh image again. After **3 empty fresh images in a row** (the first and two more), declare the source tote **empty**, release it and request the next one. Only an answer to a fresh image (rank 1) counts: a rank 2 or 3 answer only means the image had no further candidate | `statNoCandidates`, `statEmptyTotes` |
-| `VISION_FAULT` (FR-07) | The pick cycle ends, the pause reason is 2 and the next cycle starts when the vision link is ready again, with a fresh image. A late `RES` is discarded by `HandleVision` | `statVisionFaults` |
+| `VISION_FAULT` (FR-07) | The pick cycle ends and the next cycle starts as soon as the vision link is ready, with a fresh image. With the link up that is at once, so a timeout is a retry, one request per second: the pause reason stays 0, and only `lastResult` (6) and `statVisionFaults` show it. With the link down the pause reason is 2 until the link is back. A late `RES` is discarded by `HandleVision` | `statVisionFaults` |
 | `ROBOT_FAULT` (FR-07) | The next cycle waits until `HandleRobot` is ready again (its abort and reset sequence, with the operator's reset), then asks for a fresh image | `statRobotFaults` |
 | `WEIGHT_MISMATCH` | Treated as an unclassifiable result: the order tote is flagged and the order finishes as flagged | `statWeightMismatches`, `statOrdersFlagged` |
 | `ABORTED` | The robot was stopped without a fault (safe stop, or a mode change to Stop). A fresh image is asked for; nothing is counted | none |
 
 ### Tote position (`ControlPosition`)
 
-States: `EMPTY`, `REQUESTED`, `ARRIVING`, `AT_STOP`, `CLAMPING`, `CLAMPED`, `RELEASING`, `LEAVING`, plus `MANUAL` and `FAULT` (added in Phase 3). The stop is extended before arrival; the clamp closes only with a tote present and stopped; the out conveyor runs for a fixed time after release. The order position also carries a `flaggedForManualCheck` input and a reason code, and lights the manual-check lamp (added with `ExecuteOrder` in Phase 5).
+States: `EMPTY`, `REQUESTED`, `ARRIVING`, `AT_STOP`, `CLAMPING`, `CLAMPED`, `RELEASING`, `LEAVING`, plus `MANUAL` and `FAULT` (added in Phase 3). The stop is extended before arrival; the clamp closes only with a tote present and stopped; the out conveyor runs for a fixed time after release. The manual-check lamp is not part of this block: `ExecuteOrder` drives it (`lampManualCheck`).
 
 How the states run, as built in Phase 3:
 
@@ -238,24 +242,24 @@ How the states run, as built in Phase 3:
 
 As built in batch 5b, `ControlCell` has all four modes and wires `ExecuteOrder`, `RunPickCycle`, `HandleVision`, `HandleRobot` and the two positions. The safe-stop latch (`GuardSafety`, Phase 6, built by hand in LAD, see [`guard_safety_lad.md`](guard_safety_lad.md)) stops the cell as described below; the pause reason 4 is shown even when no order is active.
 
-**`ExecuteOrder` as built (reduced, section 16):** one order at a time, no queue. `CellCmd.cmdAddOrder` is taken when the cell is free and stays set until then, so a second order waits for the first: a queue one order deep. A quantity under 1 or over 999, or an empty product ID, is refused and the command cleared. Both totes are clamped before the first pick; the source tote is requested whenever its position is empty. Counters are statics of the instance (`InstControlCell`, `instExec`): `statPicks`, `statMisses`, `statDrops`, `statDoublePicks`, `statNoCandidates`, `statEmptyTotes`, `statVisionFaults`, `statRobotFaults`, `statWeightMismatches`, `statOrdersDone`, `statOrdersFlagged`. The one product weighs 250 g (a constant of `ControlCell`). A flagged order lights the manual-check lamp until the next order is taken. `PR_ABORTED` and a vision or robot fault ask for a fresh image and are not counted as picks or misses.
+**`ExecuteOrder` as built (reduced, section 16):** one order at a time, no queue. `CellCmd.cmdAddOrder` is taken when the cell is free and stays set until then, so a second order waits for the first: a queue one order deep. A quantity under 1 or over 999, or an empty product ID, is refused and the command cleared. An order is taken in any mode, Stop and Manual included; work starts only in Auto and Step. Both totes are clamped before the first pick; the source tote is requested whenever its position is empty. Counters are statics of the instance (`InstControlCell`, `instExec`): `statPicks`, `statMisses`, `statDrops`, `statDoublePicks`, `statNoCandidates`, `statEmptyTotes`, `statVisionFaults`, `statRobotFaults`, `statWeightMismatches`, `statOrdersDone`, `statOrdersFlagged`. The one product weighs 250 g (a constant of `ControlCell`). A flagged order lights the manual-check lamp until the next order is taken. `PR_ABORTED` and a vision or robot fault ask for a fresh image and are not counted as picks or misses.
 
 **Mode rule as built:** a mode change waits while a robot move is in flight, except **Stop**, which is always accepted and aborts the move: `HandleRobot` loses its enable. Returning to Auto resumes the order with a fresh image.
 
 ### Safe stop (`GuardSafety`, LAD)
 
-The latch sets when `isLightCurtainClear` or `isDoorClosed` is `FALSE` (a broken wire reads as `FALSE`, so a fault is safe). In the same cycle `ControlCell` drops the robot `Enable`, stops the conveyors and opens no clamp. **Restart needs both inputs `TRUE` and a rising edge of `CellCmd.cmdReset`.** The stop time is booked as **Safety** downtime.
+The latch sets when `isLightCurtainClear` or `isDoorClosed` is `FALSE` (a broken wire reads as `FALSE`, so a fault is safe). In the same cycle `ControlCell` drops the robot `Enable`, stops the conveyors and opens no clamp. **Restart needs both inputs `TRUE` and a rising edge of `CellCmd.cmdReset`.** While the latch is set the pause reason is 4 (**Safety**); no downtime is accumulated, because the metrics are not built (section 16).
 
 **This is a baseline that shows the sequence, not a safety function.** A real cell implements it in a safety PLC or safety relay with rated devices. The README says so.
 
 ## 8. Failure handling at a glance
 
-| Brief | Where it is implemented |
+| Requirement (see [`requirements.md`](requirements.md)) | Where it is implemented |
 |---|---|
 | FR-01 order execution | `ExecuteOrder`, `ControlPosition` (no `OrderQueue`) |
 | FR-02 pick cycle | `RunPickCycle`, `HandleVision`, `HandleRobot`, `ClassifyWeight` |
 | FR-03 to FR-06 | the result table in section 7 |
-| FR-07 link and robot faults | `HandleVision`, `HandleRobot`, pause conditions in `ControlCell` |
+| FR-07 link and robot faults | `HandleVision`, `HandleRobot`, pause reasons in `ExecuteOrder` and `ControlCell` |
 | FR-08 metrics | Not built (section 16); the counters of `ExecuteOrder` stand in |
 | FR-09 modes | `ControlCell` |
 | Safety baseline | `GuardSafety`, `ControlCell` |
@@ -267,7 +271,7 @@ Unit weight `w` is the constant `UNIT_WEIGHT_G` (250 g) of `ControlCell`; there 
 | Result | Condition |
 |---|---|
 | `UNCHANGED` | `d < 0.3 w` |
-| `ONE_ITEM` | `0.7 w <= d <= 1.3 w` (the brief's ±30%) |
+| `ONE_ITEM` | `0.7 w <= d <= 1.3 w` (the ±30% of FR-02 in `requirements.md`) |
 | `TWO_ITEMS` | `1.4 w <= d <= 2.6 w` (±30% of `2 w`) |
 | `MISMATCH` | anything else |
 
@@ -309,52 +313,54 @@ Time is taken from a free-running millisecond counter, not from the OB cycle.
 
 ## 12. Timing constants
 
-All are global constants in the tag table `TagsConfig`; the values below are this draft's proposals.
+Two are global constants in the tag table `TagsConfig` (`SIM_ENABLE` and `OB30_INTERVAL_MS`). The others are constants of the block that uses them (`VAR CONSTANT`) or members of `SimControl`, as the last column says; the step timeouts of `HandleRobot` are still literals in its code. The values below are this draft's proposals.
 
-| Constant | Value | Source |
-|---|---|---|
-| OB30 interval | 10 ms | Brief |
-| Tote arrival after a request | 3 s | Brief |
-| Robot pick cycle | 2.5 s | Brief |
-| Vision reply time | 150 to 600 ms | Brief |
-| Vision response timeout | 1 s | Brief |
-| Heartbeat period and link-down time | 1 s, 3 s | Brief |
-| Robot step timeouts: `PickAck` / `PickDone` / `PlaceDone` | 1 s / 4 s / 3 s | Proposed |
-| Robot `Ready` after `Enable`, fault clear after `Reset`, `InHome` after `Abort` | 2 s, 2 s, 10 s | Proposed |
-| Scale settle time before the weight check | 0.5 s | Proposed |
+| Constant | Value | Source | Defined in |
+|---|---|---|---|
+| OB30 interval | 10 ms | Requirements | `TagsConfig`: `OB30_INTERVAL_MS` |
+| Tote arrival after a request | 3 s | Requirements | `SimControl.toteArrivalMs` |
+| Robot pick cycle | 2.5 s | Requirements | `SimControl.robotCycleTimeMs` |
+| Vision reply time | 150 to 600 ms | Requirements | `SimControl.visionMinMs`, `visionMaxMs` |
+| Vision response timeout | 1 s | Requirements | `HandleVision`: `REPLY_TIMEOUT` |
+| Heartbeat period and link-down time | 1 s, 3 s | Requirements | `SimulateVision`: `HEARTBEAT_MS`; `HandleVision`: `HEARTBEAT_PERIOD`, `LINK_TIMEOUT` |
+| Robot step timeouts: `PickAck` / `PickDone` / `PlaceDone` | 1 s / 4 s / 3 s | Proposed | Literals in `HandleRobot` |
+| Robot `Ready` after `Enable`, fault clear after `Reset`, `InHome` after `Abort` | 2 s, 2 s, 10 s | Proposed | Literals in `HandleRobot` |
+| Scale settle time before the weight check | 0.5 s | Proposed | `RunPickCycle`: `SETTLE_TIME` |
+| Guards and position timeouts | see the block | Proposed | `RunPickCycle`: `VISION_GUARD_TIME`, `ROBOT_GUARD_TIME`; `ControlPosition`: `ARRIVAL_TIMEOUT`, `CLAMP_TIMEOUT`, `OPEN_TIMEOUT`, `LEAVE_TIMEOUT`, `OUT_RUN_TIME`, `REQUEST_HOLD_TIME` |
 
 ## 13. Tests
 
-Each acceptance test of the brief is driven from `SimControl` and `CellCmd` in a watch table. No external program is needed. **Nothing has been run yet** (S7-PLCSIM is not installed). AT-08, the 30-minute run, and the metrics watch table are dropped (section 16); the rest is still the plan.
+Each acceptance test of [`requirements.md`](requirements.md) is driven from `SimControl` and `CellCmd` in a watch table. No external program is needed. **Nothing has been run yet** (S7-PLCSIM is not installed). AT-08, the 30-minute run, and the metrics watch table are dropped (section 16); the rest is still the plan.
 
 | Test | How it is provoked |
 |---|---|
 | AT-01 | Default rates, an order of 10 |
-| AT-02 | `missRatePct` = 100 for five picks, then restored |
+| AT-02 | `missRatePct` = 100 for five picks, then restored. The cell asks for a fresh image after 3 misses in a row: the first attempt and two retries (rank 2 and 3) |
 | AT-03 | `sourceToteItems` = 6 for the next source tote, order of 10 |
-| AT-04 | `visionExtraDelayMs` = 2000 |
-| AT-05 | `visionLinkEnabled` = `FALSE` for 10 s |
+| AT-04 | `visionExtraDelayMs` = 2000. The PLC times out after 1 s and asks again. The simulator keeps one reply, and the new request replaces the old one, so no late `RES` reaches the PLC in this test |
+| AT-05 | `visionLinkEnabled` = `FALSE` for 10 s. The request left in the channel is answered when the link returns, with a sequence number the PLC no longer waits for: this is the test of the late-`RES` rule |
 | AT-06 | `forceNextOutcome` = double pick on the last item |
 | AT-07 | Simulated light-curtain input broken mid-pick |
-| AT-08 | 30-minute run at default rates |
+| AT-08 | 30-minute run at default rates (dropped, section 16) |
+| EX-01 | `injectRobotFault` set to 101 in the middle of a pick (an extra test) |
 
-The robot-fault path of FR-07 has no acceptance test in the brief. This draft adds one extra test, **EX-01** (`injectRobotFault` set mid-pick), recorded in the test report beside the eight.
+The robot-fault path of FR-07 has no acceptance test among the eight. This draft adds one extra test, **EX-01** (`injectRobotFault` set mid-pick, defined in `requirements.md`), to be run beside them; the full test report was dropped (section 16).
 
-A saved **Trace** records the robot handshake bits and the pick-cycle state through one pick. One **watch table per subsystem**: cell, positions, vision, robot, metrics, simulation control.
+A saved **Trace** records the robot handshake bits and the pick-cycle state through one pick. One **watch table per subsystem**: cell, positions, vision, robot, simulation control.
 
 ## 14. Open questions for review
 
 Each has a default this draft already follows. All nine were accepted; 7 and 8 became moot when metrics and products were left out (section 16).
 
-1. **How "next candidate" works (FR-03).** The brief's `RES` carries only the *best* candidate, and three candidates do not fit in 48 characters. **Default:** `REQ` carries a `rank` (1 to 3). Rank 1 means "take a fresh image, return the best". Rank 2 or 3 means "return the 2nd or 3rd best of the image you already took". `RES` carries the candidate count and the rank it answers.
-2. **A candidate scoring below 60 (FR-02).** The brief says a candidate needs a score of 60 or more but not what happens otherwise. **Default:** candidates are ranked by score, so if the best is below 60 all are. That counts as "no candidate" (FR-06).
-3. **Weight bands (section 9).** The brief fixes only the one-item band (±30%). **Default:** the other bands in section 9, and a rise outside every band is a `WEIGHT_MISMATCH` that flags the order tote.
-4. **The acknowledgment of `PlaceRequest`.** The brief lists no `PlaceAck` signal. **Default:** `PlaceDone` is the acknowledgment (see `interface_spec.md` section 7).
-5. **Number padding in telegrams.** The brief says fields are padded with spaces. **Default:** text fields are left-justified and space-padded; **numeric fields are zero-padded on the left** (and signed where needed), because zero-padded digits convert reliably; unused trailing characters are spaces.
+1. **How "next candidate" works (FR-03).** The `RES` telegram of `requirements.md` carries only the *best* candidate, and three candidates do not fit in 48 characters. **Default:** `REQ` carries a `rank` (1 to 3). Rank 1 means "take a fresh image, return the best". Rank 2 or 3 means "return the 2nd or 3rd best of the image you already took". `RES` carries the candidate count and the rank it answers.
+2. **A candidate scoring below 60 (FR-02).** The requirements say a candidate needs a score of 60 or more but not what happens otherwise. **Default:** candidates are ranked by score, so if the best is below 60 all are. That counts as "no candidate" (FR-06).
+3. **Weight bands (section 9).** The requirements fix only the one-item band (±30%). **Default:** the other bands in section 9, and a rise outside every band is a `WEIGHT_MISMATCH` that flags the order tote.
+4. **The acknowledgment of `PlaceRequest`.** The requirements list no `PlaceAck` signal. **Default:** `PlaceDone` is the acknowledgment (see `interface_spec.md` section 7).
+5. **Number padding in telegrams.** The requirements say fields are padded with spaces. **Default:** text fields are left-justified and space-padded; **numeric fields are zero-padded on the left** (and signed where needed), because zero-padded digits convert reliably; unused trailing characters are spaces.
 6. **Operator commands.** HMI is a stretch goal. **Default:** all commands, including the safety reset, come from `CellCmd` through a watch table, not from physical buttons.
-7. **Metric definitions (section 11).** The brief names the metrics but not their exact definitions. **Default:** section 11.
-8. **Defaults the brief leaves out.** The vision no-candidate-with-items-left rate defaults to **0%** (settable); the source tote starts with **50** items; products are generic examples (a few with weights from 100 to 500 g).
-9. **No Python in this design.** With the vision simulator inside the PLC there is no external program, so there is no `tools/` folder. The Phase 1 connectivity spike (a TCP echo server) is not part of the repository, because nothing uses it. The brief's Phase 5 therefore tests the telegram logic, sequence check and timeout with `SimControl` rather than a Python server.
+7. **Metric definitions (section 11).** The requirements name the metrics but not their exact definitions. **Default:** section 11.
+8. **Defaults the requirements leave out.** The vision no-candidate-with-items-left rate defaults to **0%** (settable); the source tote starts with **50** items; products are generic examples (a few with weights from 100 to 500 g).
+9. **No Python in this design.** With the vision simulator inside the PLC there is no external program, so there is no `tools/` folder. The Phase 1 connectivity spike (a TCP echo server) is not part of the repository, because nothing uses it. The vision-link phase (Phase 4) therefore tests the telegram logic, sequence check and timeout with `SimControl` rather than a Python server.
 
 ## 15. To verify when the first blocks are compiled
 

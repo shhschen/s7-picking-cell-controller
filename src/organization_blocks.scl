@@ -26,9 +26,11 @@ VERSION : 0.1
 
 BEGIN
    // The plant simulation only. The control logic is in OB1 and does not run here.
-   // SimulateRobot and SimulateVision are added to this list when they exist.
+   // The order matters: the robot reads the tote sensors the plant has just written, and
+   // the vision system reads the item count the robot has just changed.
    "InstSimulatePlant"(tickMs := "OB30_INTERVAL_MS");
    "InstSimulateRobot"(tickMs := "OB30_INTERVAL_MS");
+   "InstSimulateVision"(tickMs := "OB30_INTERVAL_MS");
 END_ORGANIZATION_BLOCK
 
 ORGANIZATION_BLOCK "ProgrammingError"

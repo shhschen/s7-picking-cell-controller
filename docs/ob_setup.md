@@ -1,6 +1,6 @@
 # Organization blocks
 
-> **Status: Phase 3, batch 3e. The seven OBs exist and compile (2026-11-27); [`src/organization_blocks.scl`](../src/organization_blocks.scl) holds their text exactly as TIA exports it, with the code below as the paste you make when creating them.** The organization blocks (OBs) are created in TIA Portal and their code pasted in, not imported from a source file. An OB's type and number come from the dialog, and the start-information variables an OB needs depend on that type; creating it in the dialog is the safe way to get them right. After the OBs compile, **Generate source from blocks** exports them, and the exported text replaces this page's code in `src/` (see [`build_order.md`](build_order.md)).
+> **Status: Phase 3, batch 3e. The seven OBs exist and compile (2026-11-27); [`src/organization_blocks.scl`](../src/organization_blocks.scl) holds their text, with the code below as the paste you make when creating them. It was exported from TIA Portal and then edited by hand to match the project (the comments on the OB1 calls and the `InstSimulateVision` line of OB30), so it is not a fresh export.** The organization blocks (OBs) are created in TIA Portal and their code pasted in, not imported from a source file. An OB's type and number come from the dialog, and the start-information variables an OB needs depend on that type; creating it in the dialog is the safe way to get them right. After the OBs compile, **Generate source from blocks** exports them, and the exported text replaces this page's code in `src/` (see [`build_order.md`](build_order.md)).
 
 All OBs use the language **SCL**. Create them last, after the data blocks and `WriteFaultLog` (steps 10 to 12 of `build_order.md`), because their code refers to those.
 
@@ -46,7 +46,7 @@ The names look inconsistent but follow one rule. A function block (FB) keeps its
 "InstSimulateVision"(tickMs := "OB30_INTERVAL_MS");
 ```
 
-The second line is added in batch 3f (steps 14 to 16 of `build_order.md`), the third in batch 4b (steps 20 to 22).
+The second line is added in batch 3f (steps 14 to 16 of `build_order.md`), the third in batch 4b (steps 20 to 22). If you build from the final sources (`build_order.md`, "Building from the final sources"), paste all three lines at once: the instance DBs exist by then.
 
 The constant `OB30_INTERVAL_MS` and the cycle time of the OB must say the same thing: the simulation counts time in calls of this OB, not from a clock.
 
@@ -73,5 +73,5 @@ Use `82`, `86` and `121` in the other three. **Having these OBs is what keeps th
 
 - Compile hardware and software, no errors.
 - OB30 is priority 8 by default and interrupts OB1 (priority 1). That is why every variable has one writing OB (`architecture.md` section 6).
-- The three comments on the OB1 calls (FB through its instance DB, FC by its own name) were written into this page and into `src/organization_blocks.scl` by hand, not exported. Paste them into `MainCycle` in TIA Portal as well, so that the project holds the same text, and refresh `src/organization_blocks.scl` with a new export: its `PlantSimulation` still lacks the `InstSimulateVision` line.
+- `src/organization_blocks.scl` was exported from TIA Portal and then edited by hand: the three comments on the OB1 calls and the `InstSimulateVision` line of OB30 were added to match the project, so the file is not a fresh export. The OB1 comments are also on this page. If the project does not have them yet, paste them into `MainCycle` in TIA Portal, so that the project and the file say the same. A new export would replace the hand edits with TIA's own text.
 - Nothing runs until S7-PLCSIM is available.

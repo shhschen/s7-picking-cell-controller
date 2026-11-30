@@ -74,7 +74,7 @@ A normally open contact on `isGuardClosed`, in series with a **P contact** (risi
 
 A normally open contact on `statLatched`, then an assignment coil to `isSafeStop`.
 
-Why two separate networks for set and reset: they cannot be true together, because the reset network needs `isGuardClosed` and the set network needs the opposite. The reset is also edge-triggered, so a reset held down after a guard closes cannot restart the cell by itself.
+Why two separate networks for set and reset: they cannot be true together, because the reset network needs `isGuardClosed` and the set network needs the opposite. The reset is also edge-triggered, so a reset that stays set (forced in a watch table, for example) after a guard closes cannot restart the cell by itself.
 
 ## 5. Compile and connect
 

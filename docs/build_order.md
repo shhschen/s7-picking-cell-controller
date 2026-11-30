@@ -4,21 +4,21 @@ How the block sources in `src/` go into a TIA Portal project, in the order that 
 
 ## Phases and what each delivered
 
-The plan has nine phases, 0 to 8, set in the hand-off brief. The build followed it with one change: the vision link was built before the pick cycle, so from Phase 4 on the numbers of this repository differ from those of the brief. The table uses this repository's numbers (the ones in the headings below and in [`architecture.md`](architecture.md) section 16); the last column gives the brief's. Nothing has been run yet, because S7-PLCSIM is not installed: "done" means written and compiled in TIA Portal.
+The work was planned in nine phases, 0 to 8. The plan itself is not part of this repository, so this table is its record. A **batch** is a group of source files written, imported and compiled together, named after its phase and a letter (3c, 4a, 5b and so on). The numbers are those of the headings below and of [`architecture.md`](architecture.md) section 16. Nothing has been run yet, because S7-PLCSIM is not installed: "done" means written and compiled in TIA Portal.
 
-| Phase | What it delivered | Where | Brief's phase |
-|---|---|---|---|
-| 0 Set-up | The decisions: TIA Portal V21, the repository name, where the account is | `architecture.md` section 1 | 0 |
-| 1 Connectivity spike | A small TCP test project, kept outside this repository. Its result: the vision simulator runs as an FB inside the PLC instead of as an external program (decided 2026-11-21) | `architecture.md` section 14, item 9 | 1 |
-| 2 Design | The architecture, the interface spec and the I/O list; reviewed and accepted 2026-11-21 | `architecture.md`, `interface_spec.md`, `io_list.md` | 2 |
-| 3 Foundation | The data types, the global DBs, the tag table, the I/O mapping with `SIM_ENABLE`, the tote positions and the first `ControlCell`, the seven OBs, `FaultLog` and `WriteFaultLog`, and the plant and robot simulators in OB30 | Steps 1 to 16 (batches 3c to 3f; steps 1 to 7 come before them), `ob_setup.md` | 3 |
-| 4 Vision link | The `VisionLink` DB, the telegram helpers (`REQ`, `RES`, `LIF`), the vision simulator and `HandleVision`: sequence check, 1 s timeout, heartbeat and link status | Steps 17 to 23 (batches 4a and 4b), `interface_spec.md` | 5 |
-| 5 Pick cycle and order | `HandleRobot` with the four-way handshake, `ClassifyWeight`, `RunPickCycle`, `ExecuteOrder`, and `ControlCell` wired to all of them. Recovery from a missed grasp, a dropped item, a double pick and an empty source tote; the four modes | Steps 24 to 28 (batches 5a and 5b), `architecture.md` section 7 | 4, and most of 6 |
-| 6 Safe stop | `GuardSafety` in LAD, built by hand: a latch that stops the cell when the light curtain or the door opens and restarts only after both are closed and a reset | Steps 29 and 30 (batch 6a), `guard_safety_lad.md` | the safety part of 6 |
-| 7 Tests | Not started. The tests need S7-PLCSIM. Reduced to one demonstration run (`architecture.md` section 16) | | 7 |
-| 8 Finish | Not started: the demo script, the recording and the `.zap21` archive | | 8 |
+| Phase | What it delivered | Where |
+|---|---|---|
+| 0 Set-up | The decisions: TIA Portal V21, the repository name and where it is hosted | `architecture.md` section 1 |
+| 1 Connectivity spike | A small TCP test project, kept outside this repository. Its result: the vision simulator runs as an FB inside the PLC instead of as an external program (decided 2026-11-21) | `architecture.md` section 14, item 9 |
+| 2 Design | The architecture, the interface spec and the I/O list; reviewed and accepted 2026-11-21 | `architecture.md`, `interface_spec.md`, `io_list.md`, and the requirements in `requirements.md` |
+| 3 Foundation | The data types, the global DBs, the tag table, the I/O mapping with `SIM_ENABLE`, the tote positions and the first `ControlCell`, the seven OBs, `FaultLog` and `WriteFaultLog`, and the plant and robot simulators in OB30 | Steps 1 to 16 (batches 3c to 3f; steps 1 to 7 come before them), `ob_setup.md` |
+| 4 Vision link | The `VisionLink` DB, the telegram helpers (`REQ`, `RES`, `LIF`), the vision simulator and `HandleVision`: sequence check, 1 s timeout, heartbeat and link status | Steps 17 to 23 (batches 4a and 4b), `interface_spec.md` |
+| 5 Pick cycle and order | `HandleRobot` with the four-way handshake, `ClassifyWeight`, `RunPickCycle`, `ExecuteOrder`, and `ControlCell` wired to all of them. Recovery from a missed grasp, a dropped item, a double pick and an empty source tote; the four modes | Steps 24 to 28 (batches 5a and 5b), `architecture.md` section 7 |
+| 6 Safe stop | `GuardSafety` in LAD, built by hand: a latch that stops the cell when the light curtain or the door opens and restarts only after both are closed and a reset | Steps 29 and 30 (batch 6a), `guard_safety_lad.md` |
+| 7 Tests | Not started. The tests need S7-PLCSIM. Reduced to one demonstration run (`architecture.md` section 16) | |
+| 8 Finish | Not started: the demo script, the recording and the `.zap21` archive | |
 
-The scope reduction of 2026-11-27 (`architecture.md` section 16) dropped the order queue, the product table, the warehouse and vision logs, the metrics, the alarms and the 30-minute test. The brief's Phase 6 therefore split in two: its recovery cases and modes came with Phase 5 here, its safe stop is Phase 6, and its metrics and alarms were not built.
+The scope reduction of 2026-11-27 (`architecture.md` section 16) dropped the order queue, the product table, the warehouse and vision logs, the metrics, the alarms and the 30-minute test. Recovery from failed picks (FR-03 to FR-06 of [`requirements.md`](requirements.md)), the robot part of FR-07 and the modes (FR-09) therefore came with Phase 5, the vision part of FR-07 with Phase 4, and the safe stop is Phase 6. The metrics and alarms were not built.
 
 ## 1. The TIA Portal project
 
@@ -26,7 +26,7 @@ The scope reduction of 2026-11-27 (`architecture.md` section 16) dropped the ord
 |---|---|
 | Project name | `S7_PickingCell`, stored outside the repository while it is built; the finished project is archived into it (see above) |
 | CPU | CPU 1516-3 PN/DP, 6ES7 516-3AP03-0AB0, firmware V4.1 |
-| Central modules | One digital input module (16 channels, 24 V DC), one digital output module (16 channels, 24 V DC), one analog input module (8 channels, voltage/current). Set the **analog input start address to 64**, so the scale channel is `%IW64` as in [`io_list.md`](io_list.md) |
+| Central modules | One digital input module (16 channels, 24 V DC), one digital output module (16 channels, 24 V DC), one analog input module (8 channels, voltage/current). Make sure the digital input and output start addresses are 0 and set the **analog input start address to 64**, so the addresses are those of [`io_list.md`](io_list.md): `%I0.0` to `%I0.5`, `%Q0.0` to `%Q1.3` and the scale channel `%IW64` |
 | Access control | CPU properties, **Protection & Security**, **Access control**: choose **Disable access control**. The project runs only on S7-PLCSIM. With the default (access control enabled, no user with the Full access right) the hardware compile fails with "At least one user must have the following runtime right: Full access". A real CPU would keep access control on |
 | Global constants | In the PLC tag table `TagsConfig`: `SIM_ENABLE` (`Bool`, `TRUE`), `OB30_INTERVAL_MS` (`Int`, `10`). More are added as the blocks that need them arrive |
 
@@ -63,6 +63,8 @@ Before step 8, create the PLC tags the mapping blocks refer to.
 | 9 | `src/control_cell.scl` | `ControlPosition`, `ControlCell` |
 
 Nothing calls these two until the OBs of batch 3e exist.
+
+**The file in the repository is the final version.** `src/control_cell.scl` was written again in batches 5b and 6a (steps 28 and 30), and the repository holds only the last text. That text declares instances of `HandleVision`, `HandleRobot`, `RunPickCycle`, `ExecuteOrder` and `GuardSafety`, which do not exist at step 9, so step 9 fails with it. To follow the steps in this order, take the file as it was at step 9 from the git history: `git show e987e5b:src/control_cell.scl`. To build from the final sources instead, import `control_cell.scl` only after `GuardSafety` exists (step 29), and create the instance DB `InstControlCell` and the OBs after it. That second route has not been tried.
 
 ### OBs, logs and instance DBs (batch 3e)
 
@@ -133,6 +135,19 @@ Step 28 re-imports a file that was imported before: let TIA **overwrite** both b
 | 30 | Import `src/control_cell.scl` again, overwriting | `ControlCell` calls `GuardSafety` |
 
 Step 29 is not an import: a LAD block cannot be written as source text. Step 30 needs the block to exist, so do 29 first. Step 30 changes the interface of `ControlCell` again (one more multi-instance), so the notes on `InstControlCell` under batch 5b apply here too.
+
+### Building from the final sources (not tried)
+
+The steps above are the order in which the project was built. They cannot be followed with the files of this repository alone, because `control_cell.scl` is the final version (see the note under step 9). A route that uses only these files, and so skips steps 9 and 28, would be the following. **It has not been tried.**
+
+1. Steps 1 to 8: the types, the DBs, the helpers, the plant, the I/O mapping, as above.
+2. Step 10 (`types_log.udt`), steps 14 and 15 (the robot simulator), steps 17 to 21 (the vision link and the vision simulator) and step 23 (`HandleVision`).
+3. Steps 24 to 27: `HandleRobot`, `ClassifyWeight`, `RunPickCycle`, `ExecuteOrder`.
+4. Step 29: `GuardSafety`, by hand.
+5. Step 30: `control_cell.scl`, once.
+6. Step 11 (`dbs_runtime.db`, which needs `ControlCell`), step 12 (`WriteFaultLog`, which needs `FaultLog`) and step 13 (the OBs, with all three lines of OB30, because the instance DBs of steps 15 and 21 exist by now).
+
+Compile after every import.
 
 ## 3. After each import
 

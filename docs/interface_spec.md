@@ -1,6 +1,6 @@
 # Interface specification
 
-> **Status: the Phase 2 design (reviewed 2026-11-21), with the differences of the build marked: the transport in section 8 is one slot per direction, and the logs and alarms of the design were dropped (architecture section 16). Both sides are built and compile; nothing has been run yet.** Defines the two external interfaces of the cell controller: the vision link (fixed-length telegrams) and the robot link (handshake bits and a data block). Read [`architecture.md`](architecture.md) first for where these fit. Both partners are **simulated inside the PLC** (`SimulateVision`, `SimulateRobot`), and the control logic is written against exactly what is specified here.
+> **Status: the Phase 2 design (reviewed 2026-11-21), with the differences of the build marked: the transport in section 8 is one slot per direction, and the logs and alarms of the design were dropped (architecture section 16). Both sides are built and compile; nothing has been run yet.** Defines the two external interfaces of the cell controller: the vision link (fixed-length telegrams) and the robot link (handshake bits and a data block). Read [`architecture.md`](architecture.md) first for where these fit; the `FR-nn` numbers are defined in [`requirements.md`](requirements.md). Both partners are **simulated inside the PLC** (`SimulateVision`, `SimulateRobot`), and the control logic is written against exactly what is specified here.
 
 ## 1. Scope and transport
 
@@ -9,7 +9,7 @@
 | **Vision link** | Vision system (simulated) | Fixed-length ASCII telegrams of **48 characters**: `REQ`, `RES`, `LIF` |
 | **Robot link** | Robot (simulated black box) | Handshake bits and a pose in the DB `RobotIf`, as if over PROFINET I/O |
 
-The PLC is the **client** of the vision link: it sends `REQ`, the vision system answers with `RES`, and both send `LIF`. The telegrams are carried through one slot per direction in the DB `VisionLink` (section 8). The telegram layer is separate from the transport, so the same layer could be carried over TCP with `TSEND_C` and `TRCV_C`; that is not planned.
+The PLC is the **client** of the vision link: it sends `REQ` (the request for a pick candidate), the vision system answers with `RES` (the response), and both send `LIF` (the heartbeat). The telegrams are carried through one slot per direction in the DB `VisionLink` (section 8). The telegram layer is separate from the transport, so the same layer could be carried over TCP with `TSEND_C` and `TRCV_C`; that is not planned.
 
 ## 2. Telegram conventions
 
@@ -37,7 +37,7 @@ Asks for a pick candidate.
 - **`1`: take a fresh image** and return the best candidate.
 - **`2` or `3`: return the second or third best candidate of the image already taken** by the last rank-1 request, without taking a new one.
 
-The PLC uses rank 2 and 3 for the retries after a missed grasp, and rank 1 for everything else (architecture section 7). This field is this draft's answer to the brief's "next candidate"; see architecture section 14, question 1.
+The PLC uses rank 2 and 3 for the retries after a missed grasp, and rank 1 for everything else (architecture section 7). This field is this draft's answer to the "next candidate" of FR-03 (`requirements.md`); see architecture section 14, question 1.
 
 ```
 REQ000421SRC0000017PRD-A························
@@ -85,7 +85,7 @@ A heartbeat.
 LIF00007········································
 ```
 
-The example is `LIF00007` followed by 40 spaces. The receiver does not check the counter, only that a `LIF` arrived.
+The example is `LIF00007` followed by 40 spaces. The PLC does not compare the counter with the one before; it checks only that the five counter characters are digits (the vision simulator ignores the PLC's `LIF`). A `LIF` whose counter is not a number counts as a malformed telegram, not as a heartbeat.
 
 ## 6. Rules and timing on the PLC side
 
@@ -152,7 +152,7 @@ Pose units: x, y, z in mm (`Int`), rotation in 0.1° (`Int`).
 
 ### The four-way handshake
 
-**Every request is held until it is acknowledged and dropped when the acknowledgment arrives.** For `pickRequest` the four steps are: the PLC sets the request; the robot sets the acknowledgment; the PLC drops the request; the robot drops the acknowledgment. `enable`, `reset`, `placeRequest` and `abort` follow the same pattern with their own acknowledgment from the table. The brief lists no separate acknowledgment for `placeRequest`; this draft uses `placeDone`, so `placeRequest` is held for the whole place move (architecture section 14, question 4).
+**Every request is held until it is acknowledged and dropped when the acknowledgment arrives.** For `pickRequest` the four steps are: the PLC sets the request; the robot sets the acknowledgment; the PLC drops the request; the robot drops the acknowledgment. `placeRequest` follows the same pattern. `reset` and `abort` are held until the robot's answer (the fault falling, `inHome`) and are then dropped. `enable` is a level held for as long as the robot may move, and `ready` is its answer. The robot interface of `requirements.md` lists no separate acknowledgment for `placeRequest`; this draft uses `placeDone`, so `placeRequest` is held for the whole place move (architecture section 14, question 4).
 
 ```mermaid
 sequenceDiagram
