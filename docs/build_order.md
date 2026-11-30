@@ -2,6 +2,24 @@
 
 How the block sources in `src/` go into a TIA Portal project, in the order that compiles. The sources are in this repository. The finished TIA project is added as a `.zap21` archive after it has been run in S7-PLCSIM; until then only the sources are here.
 
+## Phases and what each delivered
+
+The plan has nine phases, 0 to 8, set in the hand-off brief. The build followed it with one change: the vision link was built before the pick cycle, so from Phase 4 on the numbers of this repository differ from those of the brief. The table uses this repository's numbers (the ones in the headings below and in [`architecture.md`](architecture.md) section 16); the last column gives the brief's. Nothing has been run yet, because S7-PLCSIM is not installed: "done" means written and compiled in TIA Portal.
+
+| Phase | What it delivered | Where | Brief's phase |
+|---|---|---|---|
+| 0 Set-up | The decisions: TIA Portal V21, the repository name, where the account is | `architecture.md` section 1 | 0 |
+| 1 Connectivity spike | A small TCP test project, kept outside this repository. Its result: the vision simulator runs as an FB inside the PLC instead of as an external program (decided 2026-11-21) | `architecture.md` section 14, item 9 | 1 |
+| 2 Design | The architecture, the interface spec and the I/O list; reviewed and accepted 2026-11-21 | `architecture.md`, `interface_spec.md`, `io_list.md` | 2 |
+| 3 Foundation | The data types, the global DBs, the tag table, the I/O mapping with `SIM_ENABLE`, the tote positions and the first `ControlCell`, the seven OBs, `FaultLog` and `WriteFaultLog`, and the plant and robot simulators in OB30 | Steps 1 to 16 (batches 3c to 3f; steps 1 to 7 come before them), `ob_setup.md` | 3 |
+| 4 Vision link | The `VisionLink` DB, the telegram helpers (`REQ`, `RES`, `LIF`), the vision simulator and `HandleVision`: sequence check, 1 s timeout, heartbeat and link status | Steps 17 to 23 (batches 4a and 4b), `interface_spec.md` | 5 |
+| 5 Pick cycle and order | `HandleRobot` with the four-way handshake, `ClassifyWeight`, `RunPickCycle`, `ExecuteOrder`, and `ControlCell` wired to all of them. Recovery from a missed grasp, a dropped item, a double pick and an empty source tote; the four modes | Steps 24 to 28 (batches 5a and 5b), `architecture.md` section 7 | 4, and most of 6 |
+| 6 Safe stop | `GuardSafety` in LAD, built by hand: a latch that stops the cell when the light curtain or the door opens and restarts only after both are closed and a reset | Steps 29 and 30 (batch 6a), `guard_safety_lad.md` | the safety part of 6 |
+| 7 Tests | Not started. The tests need S7-PLCSIM. Reduced to one demonstration run (`architecture.md` section 16) | | 7 |
+| 8 Finish | Not started: the demo script, the recording and the `.zap21` archive | | 8 |
+
+The scope reduction of 2026-11-27 (`architecture.md` section 16) dropped the order queue, the product table, the warehouse and vision logs, the metrics, the alarms and the 30-minute test. The brief's Phase 6 therefore split in two: its recovery cases and modes came with Phase 5 here, its safe stop is Phase 6, and its metrics and alarms were not built.
+
 ## 1. The TIA Portal project
 
 | Item | Setting |
