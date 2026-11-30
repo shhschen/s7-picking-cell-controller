@@ -239,7 +239,7 @@ These are choices of `SimulateRobot` (batch 3f). `HandleRobot` (batch 5a) follow
 |---|---|
 | Requests | Held until acknowledged, dropped on the acknowledgment, as in the four-way handshake above. `placeRequest` is held until `placeDone`, then dropped, and the block waits for `placeDone` to fall |
 | Pick again | After `pickDone` with the vacuum `FALSE` (a missed grasp), `startPick` sends a new `pickRequest`; no place is needed |
-| Lost item | A vacuum that falls while `placeRequest` is held is latched, and `placeFinished` reports `placeVacuumOk` = `FALSE` |
+| Lost item | A vacuum that falls while `placeRequest` is held is latched, and `placeFinished` reports `placeVacuumOk` = `FALSE`. A vacuum that is already `FALSE` when the place is to start (it was lost between the pick and the place) is reported at once in the same way, and no `placeRequest` is sent. `SimulateRobot` never raises this case, and the window is only one or two scans, so it cannot be provoked from a watch table in practice. No acceptance test covers it |
 | Enable taken away | While a move is under way or an item is held, `reqEnable` = `FALSE` makes the block abort (no fault). In rest states it only waits |
 | Fault | A robot fault latches its code (101 to 103), aborts, waits for the operator's `cmdReset`, sets `reset`, and waits for `fault` to fall |
 | Step timeout | Latches the code **200 plus the step**, aborts, waits for `cmdReset`. If the abort or the reset itself times out, the block goes straight to waiting for `cmdReset` |

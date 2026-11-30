@@ -134,6 +134,10 @@ BEGIN
       #statCmdRequest := FALSE;
       #statCmdIn := FALSE;
       #statCmdOut := FALSE;
+      // The stop and the clamp follow the sensors, so that whatever leaves Manual mode
+      // (Auto, Step or Stop) starts from commands that match the field.
+      #statCmdStop := TRUE;
+      #statCmdClamp := #isClamped AND #isTotePresent;
    ELSIF #isHold THEN
       // Frozen: nothing moves, the stop and the clamp keep their last command.
       #statCmdRequest := FALSE;
@@ -340,9 +344,11 @@ BEGIN
    // Called from OB1 between MapInputs and MapOutputs. It reads CellIn, CellCmd
    // and writes CellOut and CellStatus; it never touches a %I or %Q tag.
    //
-   // The order of the calls matters. ExecuteOrder comes first, RunPickCycle next, then
-   // the two handlers, then the positions. Each block reads what the others wrote in
-   // the previous scan; their one-scan pulses are read before they clear.
+   // The order of the calls matters. GuardSafety comes first, so that the latch is
+   // current for everything below; then ExecuteOrder, RunPickCycle, the two handlers
+   // and the positions. A block called later reads the one-scan pulses of an earlier
+   // one in the same scan; an earlier block reads those of a later one in the next
+   // scan, before they clear.
 
    #tempReqMode := 0;
    #tempRobotMoving := FALSE;
@@ -537,6 +543,12 @@ BEGIN
    "CellStatus".activeOrderId := #instExec.activeOrderId;
    "CellStatus".itemsPicked := #instExec.itemsPicked;
    "CellStatus".lastResult := #instExec.lastResult;
+   "CellStatus".orderRefused := #instExec.refuseCode;
+   "CellStatus".robotState := #instRobot.stateOut;
+   "CellStatus".robotNeedsReset := #instRobot.needsReset;
+   "CellStatus".robotFaultCode := #instRobot.faultCode;
+   "CellStatus".srcFaultCode := #instSource.faultCode;
+   "CellStatus".ordFaultCode := #instOrder.faultCode;
 
    // A reset is a pulse of one scan: the logic clears the bit it has just used.
    "CellCmd".cmdReset := FALSE;

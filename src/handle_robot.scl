@@ -17,7 +17,7 @@ VERSION : 0.1
       isOperating : Bool;   // the handshake is intact: not aborting, not in fault, not disabled
       isBusy : Bool;   // a move is in flight (pick, place, abort or reset)
       isAborting : Bool;   // the abort sequence runs
-      needsReset : Bool;   // the robot is home and waits for the operator's reset
+      needsReset : Bool;   // the handshake waits for the operator's reset (HS_WAIT_RESET)
       isFault : Bool;   // a fault is latched: a robot fault or a step timeout
       faultCode : Int;   // the robot's code (101 to 103) or 200 plus the step number of a timeout
       timeoutStep : Int;   // the step that timed out, 0 if none
@@ -73,6 +73,13 @@ VERSION : 0.1
       STEP_ABORT : Int := 6;
       CODE_TIMEOUT_BASE : Int := 200;   // a timeout is reported as 200 plus its step
       CODE_BAD_STATE : Int := 209;
+      READY_TIMEOUT : Time := T#2s;   // step 1: enable to ready
+      PICK_ACK_TIMEOUT : Time := T#1s;   // step 2: pickRequest to pickAck
+      PICK_DONE_TIMEOUT : Time := T#4s;   // step 3: pickAck to pickDone
+      PLACE_DONE_TIMEOUT : Time := T#3s;   // step 4: placeRequest to placeDone, and placeDone to its fall
+      RESET_TIMEOUT : Time := T#2s;   // step 5: reset to the fault falling
+      ABORT_TIMEOUT : Time := T#10s;   // step 6: abort to inHome
+      ABORT_SETTLE_TIME : Time := T#200ms;   // inHome counts only this long after the abort began
    END_VAR
 
 
@@ -120,37 +127,37 @@ BEGIN
    CASE #statState OF
       #HS_WAIT_READY:
          #tempTimed := TRUE;
-         #tempTimeout := T#2s;
+         #tempTimeout := #READY_TIMEOUT;
          #tempStep := #STEP_READY;
 
       #HS_PICK_REQ:
          #tempTimed := TRUE;
-         #tempTimeout := T#1s;
+         #tempTimeout := #PICK_ACK_TIMEOUT;
          #tempStep := #STEP_PICK_ACK;
 
       #HS_WAIT_PICKDONE:
          #tempTimed := TRUE;
-         #tempTimeout := T#4s;
+         #tempTimeout := #PICK_DONE_TIMEOUT;
          #tempStep := #STEP_PICK_DONE;
 
       #HS_PLACE_REQ:
          #tempTimed := TRUE;
-         #tempTimeout := T#3s;
+         #tempTimeout := #PLACE_DONE_TIMEOUT;
          #tempStep := #STEP_PLACE_DONE;
 
       #HS_PLACE_DROP:
          #tempTimed := TRUE;
-         #tempTimeout := T#3s;
+         #tempTimeout := #PLACE_DONE_TIMEOUT;
          #tempStep := #STEP_PLACE_DONE;
 
       #HS_RESETTING:
          #tempTimed := TRUE;
-         #tempTimeout := T#2s;
+         #tempTimeout := #RESET_TIMEOUT;
          #tempStep := #STEP_RESET;
 
       #HS_ABORTING:
          #tempTimed := TRUE;
-         #tempTimeout := T#10s;
+         #tempTimeout := #ABORT_TIMEOUT;
          #tempStep := #STEP_ABORT;
 
       ELSE
@@ -159,7 +166,7 @@ BEGIN
 
    // Timers are called on every scan, outside the CASE. The timer restarts on a change of state.
    #instStepTimer(IN := #tempTimed AND (NOT #tempChanged), PT := #tempTimeout);
-   #instAbortSettle(IN := (#statState = #HS_ABORTING), PT := T#200ms);
+   #instAbortSettle(IN := (#statState = #HS_ABORTING), PT := #ABORT_SETTLE_TIME);
 
    // --- a step timed out ------------------------------------------------------------
    IF #tempTimed AND #instStepTimer.Q THEN
@@ -223,9 +230,19 @@ BEGIN
             #statPickZ := #pickZ;
             #statPickRot := #pickRot;
             #statState := #HS_PICK_REQ;
-         ELSIF #instPlaceEdge.Q AND "RobotIf".fromRobot.gripperVacuumOk THEN
-            #statVacuumLost := FALSE;
-            #statState := #HS_PLACE_REQ;
+         ELSIF #instPlaceEdge.Q THEN
+            IF "RobotIf".fromRobot.gripperVacuumOk THEN
+               #statVacuumLost := FALSE;
+               #statState := #HS_PLACE_REQ;
+            ELSIF NOT "RobotIf".fromRobot.fault THEN
+               // The vacuum is gone between the pick and the place: the item was lost on
+               // the way. No placeRequest is sent; the pick cycle is told at once. The state
+               // stays HS_PICKED, so that a loss of enable still aborts and a new startPick
+               // takes the robot on, as after a missed grasp. A fault at the same moment is
+               // left to the fault check above, on the next scan.
+               #placeFinished := TRUE;
+               #placeVacuumOk := FALSE;
+            END_IF;
          END_IF;
 
       #HS_PLACE_REQ:
@@ -289,15 +306,17 @@ BEGIN
    END_CASE;
 
    // --- what the robot is told: every request follows the state ---------------------
+   // The pose is written before pickRequest, so that it is already in place when OB30
+   // sees the request.
+   "RobotIf".toRobot.pickPose.x := #statPickX;
+   "RobotIf".toRobot.pickPose.y := #statPickY;
+   "RobotIf".toRobot.pickPose.z := #statPickZ;
+   "RobotIf".toRobot.pickPose.rotation := #statPickRot;
    "RobotIf".toRobot.enable := #reqEnable;
    "RobotIf".toRobot.pickRequest := (#statState = #HS_PICK_REQ);
    "RobotIf".toRobot.placeRequest := (#statState = #HS_PLACE_REQ);
    "RobotIf".toRobot.abort := (#statState = #HS_ABORTING);
    "RobotIf".toRobot.reset := (#statState = #HS_RESETTING);
-   "RobotIf".toRobot.pickPose.x := #statPickX;
-   "RobotIf".toRobot.pickPose.y := #statPickY;
-   "RobotIf".toRobot.pickPose.z := #statPickZ;
-   "RobotIf".toRobot.pickPose.rotation := #statPickRot;
 
    // --- what the pick cycle is told -------------------------------------------------
    #isReady := (#statState = #HS_IDLE) OR (#statState = #HS_PICKED);

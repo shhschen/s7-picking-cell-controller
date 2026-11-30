@@ -83,8 +83,9 @@ BEGIN
    // block reads CellIn and cannot tell which. Only this block and MapOutputs may
    // refer to %I and %Q tags (checked in the cross-reference list at the end).
    //
-   // Every signal is read once into a temp, so a value cannot change between its
-   // two uses even if OB30 writes SimInputs in the middle of this block.
+   // Every signal except the two tote IDs is read once into a temp, so a value cannot
+   // change between its two uses even if OB30 writes SimInputs in the middle of this
+   // block. The IDs are copied straight over (see below).
 
    #tempSrcPresent := FALSE;
    #tempSrcClamped := FALSE;

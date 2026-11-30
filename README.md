@@ -91,7 +91,7 @@ These are the steps the design is built for. They have not been run.
 
 1. Import the sources in the order of [`docs/build_order.md`](docs/build_order.md), create the OBs and `GuardSafety` as described there, and download to S7-PLCSIM. Read the note under step 9 first: `src/control_cell.scl` is the final version, while the order in `build_order.md` was followed with an earlier version of it from the git history.
 2. In a watch table, set `CellCmd.reqMode` to 1 (Auto), fill `CellCmd.newOrder` (order ID, quantity, and any product ID that is not empty, for example `P1`) and set `CellCmd.cmdAddOrder`.
-3. Watch `CellStatus`: the order state, the pick-cycle state, the pause reason and the items picked. The state numbers are listed in `docs/io_list.md` section 8. Two things are not in `CellStatus`: the counters (`InstControlCell.instExec.statPicks` and the others, `docs/architecture.md` section 7) and the robot's fault code (`InstControlCell.instRobot.faultCode`).
+3. Watch `CellStatus`: the order state, the pick-cycle state, the pause reason and the items picked. The state numbers are listed in `docs/io_list.md` section 8. If the cell does not move, `CellStatus` also shows the robot's state and fault code, whether the robot waits for a reset, the fault codes of the two tote positions and, for an order that was not taken, `orderRefused`. The counters are not in `CellStatus`: they are `InstControlCell.instExec.statPicks` and the others (`docs/architecture.md` section 7).
 4. Provoke a failure from `SimControl`: `forceNextOutcome` for a missed grasp, a drop or a double pick; `visionExtraDelayMs` or `visionLinkEnabled` for vision faults; `injectRobotFault` for a robot fault; `simLightCurtainBroken` for the safe stop.
 
 ## Terms

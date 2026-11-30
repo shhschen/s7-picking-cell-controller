@@ -78,7 +78,7 @@ Written from a watch table. The HMI is a stretch goal.
 | `cmdStep` | Bool | In Step mode, run one pick cycle. Set to `TRUE`; the logic clears it |
 | `cmdReset` | Bool | Reset a safe stop, a robot fault or a tote-position fault. Set to `TRUE`; the logic clears it at the end of the scan, so it is a one-scan pulse that each block takes only in the state where it waits for a reset (architecture section 7) |
 | `cmdClearMetrics` | Bool | Zero the metrics. **Not used:** metrics are not built (architecture section 16); the member is still in the UDT |
-| `cmdAddOrder` | Bool | Take `newOrder` when the cell is free (there is no queue). The logic clears it once the order is taken or refused |
+| `cmdAddOrder` | Bool | Take `newOrder` when the cell is free (there is no queue). The logic clears it once the order is taken or refused; `CellStatus.orderRefused` says why |
 | `newOrder.orderId`, `.quantity` | `DInt`, `Int` | The order to add |
 | `newOrder.productId` | `String[12]` | Any ID that is not empty. There is no `Products` table in this build: every item weighs 250 g (a constant of `ControlCell`) |
 | `manSrcInConveyor`, `manSrcOutConveyor`, `manSrcStop`, `manSrcClamp`, `manOrdInConveyor`, `manOrdOutConveyor`, `manOrdStop`, `manOrdClamp` | Bool | Manual-mode requests for the matching outputs, subject to the interlocks |
@@ -128,6 +128,11 @@ Written from a watch table to provoke the failures of the acceptance tests. Defa
 | `activeOrderId` | `DInt` | The order being executed |
 | `itemsPicked` | `Int` | Items confirmed so far for it |
 | `lastResult` | `Int` | The last pick-cycle result code |
+| `orderRefused` | `Int` | Why the last order command was refused: `0` none, `1` quantity outside 1 to 999, `2` product ID empty (the quantity is tested first). Cleared when an order is taken |
+| `robotState` | `Int` | Handshake state of `HandleRobot` (values below) |
+| `robotNeedsReset` | Bool | The handshake waits for `cmdReset` (`HS_WAIT_RESET`): the robot is home, or an abort or a reset timed out |
+| `robotFaultCode` | `Int` | 101 to 103 from the robot, 200 plus the step number for a handshake timeout, `0` if none |
+| `srcFaultCode`, `ordFaultCode` | `Int` | Fault code of a tote position, `0` if none (codes in `architecture.md` section 7) |
 
 The state members hold the numbers of the named constants in the blocks (`VAR CONSTANT`). The tables below copy them (checked 2026-11-30); the result codes are in `architecture.md` section 7.
 
@@ -137,4 +142,4 @@ The state members hold the numbers of the named constants in the blocks (`VAR CO
 | `orderState` | 0 `EO_IDLE`, 10 `EO_GET_TOTES`, 20 `EO_PICKING`, 30 `EO_RELEASE_SOURCE`, 40 `EO_FINISH`, 45 `EO_FLAGGED_FINISH` |
 | `pickCycleState` | 0 `PC_IDLE`, 10 `PC_REQUEST_VISION`, 20 `PC_WAIT_VISION`, 30 `PC_SEND_PICK`, 40 `PC_WAIT_PICK`, 50 `PC_SEND_PLACE`, 60 `PC_WAIT_PLACE`, 70 `PC_SETTLE`, 90 `PC_DONE` |
 | `srcPositionState`, `ordPositionState` | 0 `POS_EMPTY`, 10 `POS_REQUESTED`, 20 `POS_ARRIVING`, 30 `POS_AT_STOP`, 40 `POS_CLAMPING`, 50 `POS_CLAMPED`, 60 `POS_RELEASING`, 70 `POS_LEAVING`, 80 `POS_MANUAL`, 90 `POS_FAULT` |
-| `stateOut` of `InstControlCell.instRobot` (not in `CellStatus`) | 0 `HS_DISABLED`, 10 `HS_WAIT_READY`, 20 `HS_IDLE`, 30 `HS_PICK_REQ`, 40 `HS_WAIT_PICKDONE`, 50 `HS_PICKED`, 60 `HS_PLACE_REQ`, 65 `HS_PLACE_DROP`, 70 `HS_ABORTING`, 80 `HS_WAIT_RESET`, 90 `HS_RESETTING` |
+| `robotState` | 0 `HS_DISABLED`, 10 `HS_WAIT_READY`, 20 `HS_IDLE`, 30 `HS_PICK_REQ`, 40 `HS_WAIT_PICKDONE`, 50 `HS_PICKED`, 60 `HS_PLACE_REQ`, 65 `HS_PLACE_DROP`, 70 `HS_ABORTING`, 80 `HS_WAIT_RESET`, 90 `HS_RESETTING` |

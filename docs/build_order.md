@@ -136,6 +136,10 @@ Step 28 re-imports a file that was imported before: let TIA **overwrite** both b
 
 Step 29 is not an import: a LAD block cannot be written as source text. Step 30 needs the block to exist, so do 29 first. Step 30 changes the interface of `ControlCell` again (one more multi-instance), so the notes on `InstControlCell` under batch 5b apply here too.
 
+### Changes after the first build (2026-11-30)
+
+Five source files changed after step 30: `types_cell.udt` (`typeCellStatus` has six new members), `execute_order.scl` (a new output, `refuseCode`), `handle_robot.scl`, `control_cell.scl` (`ControlPosition` and `ControlCell`) and `io_map.scl` (a comment only, no need to import it again). In a project built from the earlier files, import the first four again, overwriting, in this order, and compile after each: `types_cell.udt`, `execute_order.scl`, `handle_robot.scl`, `control_cell.scl`. The DB `CellStatus` and the instance DB `InstControlCell` follow their types when the project is compiled; if TIA reports one of them as inconsistent, see the notes under batch 5b.
+
 ### Building from the final sources (not tried)
 
 The steps above are the order in which the project was built. They cannot be followed with the files of this repository alone, because `control_cell.scl` is the final version (see the note under step 9). A route that uses only these files, and so skips steps 9 and 28, would be the following. **It has not been tried.**

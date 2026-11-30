@@ -41,6 +41,7 @@ VERSION : 0.1
       lastResult : Int;
       productIdOut : String[12];   // the product of the order, for the vision request
       isOrderActive : Bool;
+      refuseCode : Int;   // why the last order command was refused: 0 none, 1 quantity outside 1 to 999, 2 product ID empty; cleared when an order is taken
    END_VAR
 
    VAR
@@ -66,6 +67,7 @@ VERSION : 0.1
       statWeightMismatches : DInt;
       statOrdersDone : DInt;
       statOrdersFlagged : DInt;
+      statRefuse : Int;
    END_VAR
 
    VAR_TEMP
@@ -140,7 +142,12 @@ BEGIN
                #statNoCandStreak := 0;
                #statFlagged := FALSE;
                #statLastResult := #PR_NONE;
+               #statRefuse := 0;
                #statState := #EO_GET_TOTES;
+            ELSIF (#newQuantity < 1) OR (#newQuantity > #QUANTITY_MAX) THEN
+               #statRefuse := 1;
+            ELSE
+               #statRefuse := 2;
             END_IF;
          END_IF;
 
@@ -292,6 +299,7 @@ BEGIN
    END_CASE;
 
    // --- status ------------------------------------------------------------------------
+   #refuseCode := #statRefuse;
    #lampManualCheck := #statFlagged;
    #orderState := #statState;
    #activeOrderId := #statOrderId;

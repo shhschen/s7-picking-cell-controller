@@ -108,7 +108,7 @@ Rows marked **not built** were part of the design and were dropped in the scope 
 | `CellIn` | `typeCellInputs` | `MapInputs` | The logic's whole view of the field: sensors, scale grams, tote IDs, guard state |
 | `CellOut` | `typeCellOutputs` | `ControlCell` | Every actuator command the logic issues |
 | `CellCmd` | `typeCellCommand` | Operator (watch table) | Mode request, step, reset, add order, manual-mode outputs |
-| `CellStatus` | `typeCellStatus` | `ControlCell` | Mode, order, pick-cycle and position states, pause reason, active order, items picked, last result |
+| `CellStatus` | `typeCellStatus` | `ControlCell` | Mode, order, pick-cycle and position states, pause reason, active order, items picked, last result, the reason the last order was refused, the robot's handshake state, fault code and need for a reset, and the fault codes of the two tote positions |
 | `OrderQueue` | `Array[0..9] of typeOrder` | `ExecuteOrder`, `ControlCell` | **Not built.** The order queue (FR-01); one order at a time instead |
 | `Products` | `Array[0..4] of typeProduct` | Start values | **Not built.** Product ID and unit weight in grams; there is one product of 250 g, a constant of `ControlCell` |
 | `RobotIf` | `typeRobotInterface` | Both sides, one writer per member | The robot handshake: a `toRobot` and a `fromRobot` structure |
@@ -159,7 +159,7 @@ Modes are requested through `CellCmd.reqMode`. A mode change is accepted only wh
 
 `ExecuteOrder` works out reasons 1 to 3, and only while the mode is Auto or Step, no pick cycle is under way, and the order is being picked, its totes are being fetched, or the empty source tote is being released (not while the order finishes): a cycle in progress is not a pause. While totes are fetched or the source tote is released the reason is always 1. While picking it checks a tote not clamped, then the vision link, then the robot. `ControlCell` shows reason 4 whenever the latch is set, in any mode, with or without an order. These are pause reasons, not downtime: nothing adds up time per reason, because the metrics are not built (section 16).
 
-**The reset** is the one-scan pulse `CellCmd.cmdReset`. The safe-stop latch, `HandleRobot` and both tote positions all read it, and each takes it only in the state where it waits for one: the latch when both guards are closed, `HandleRobot` in `HS_WAIT_RESET` (state 80), a tote position in `POS_FAULT`. `ControlCell` clears the bit at the end of the scan whether anyone used it or not. A pulse that arrives while none of them can use it is therefore lost, for example while the robot is still homing after an abort (`HS_ABORTING`, up to 10 s): give the reset again once the robot waits for it. The state of the handshake is `stateOut` of `InstControlCell.instRobot`. An edge-triggered reset is also what keeps a reset that stays set (forced in a watch table, for example) from restarting the cell by itself after a guard closes (`guard_safety_lad.md`).
+**The reset** is the one-scan pulse `CellCmd.cmdReset`. The safe-stop latch, `HandleRobot` and both tote positions all read it, and each takes it only in the state where it waits for one: the latch when both guards are closed, `HandleRobot` in `HS_WAIT_RESET` (state 80), a tote position in `POS_FAULT`. `ControlCell` clears the bit at the end of the scan whether anyone used it or not. A pulse that arrives while none of them can use it is therefore lost, for example while the robot is still homing after an abort (`HS_ABORTING`, up to 10 s): give the reset again once the robot waits for it. `CellStatus.robotNeedsReset` is `TRUE` when the robot waits for the reset, and `CellStatus.robotState` shows the state of the handshake (`io_list.md` section 8). An edge-triggered reset is also what keeps a reset that stays set (forced in a watch table, for example) from restarting the cell by itself after a guard closes (`guard_safety_lad.md`).
 
 ### Pick cycle (`RunPickCycle`)
 
@@ -189,7 +189,7 @@ The diagram is as built (batch 5a). The first design drew separate states for th
 | 0 | `PR_NONE` | No result yet |
 | 1 | `PR_PICKED` | One item arrived in the order tote |
 | 2 | `PR_MISSED` | Vacuum not OK at `pickDone` |
-| 3 | `PR_DROPPED` | Vacuum lost during the place, or nothing arrived |
+| 3 | `PR_DROPPED` | Vacuum lost between the pick and the place or during it, or nothing arrived |
 | 4 | `PR_DOUBLE` | Two items arrived |
 | 5 | `PR_NO_CANDIDATE` | No candidate, or one scoring under 60 |
 | 6 | `PR_VISION_FAULT` | No answer in time, or the link is down |
@@ -227,7 +227,7 @@ How the states run, as built in Phase 3:
 - **`REQUESTED`** holds the request line for 200 ms (OB30 runs every 10 ms and must see it) and runs the in-feed. **`ARRIVING`** waits for the photo-eye, with a 15 s timeout.
 - **Release** is `RELEASING` (clamp opens, wait for the sensor) then `LEAVING` (out-feed runs; the position is `EMPTY` again 2 s after the photo-eye clears). A tote that does not clear within 10 s is a fault.
 - **`reqTote` is edge-triggered**, so a held `TRUE` does not order a second tote. `reqClamp` and `reqRelease` are levels; release wins.
-- **`MANUAL`**: the supervisor drives the outputs itself. On leaving Manual or after a fault reset, the position takes the state the sensors show (empty, tote at the stop, tote clamped).
+- **`MANUAL`**: the supervisor drives the outputs itself. On leaving Manual (to Auto, Step or Stop), the position takes the state the sensors show (empty, tote at the stop, tote clamped), and its stop and clamp commands follow the sensors throughout Manual, so that none of them is stale on the way out. After a fault reset it also takes the state the sensors show, but stop and clamp keep their last command, so that a clamped tote stays clamped.
 - **The tote ID** is read on the rising edge of the presence signal, because `MapInputs` does not debounce IDs.
 
 | Fault code | Meaning |
@@ -242,7 +242,7 @@ How the states run, as built in Phase 3:
 
 As built in batch 5b, `ControlCell` has all four modes and wires `ExecuteOrder`, `RunPickCycle`, `HandleVision`, `HandleRobot` and the two positions. The safe-stop latch (`GuardSafety`, Phase 6, built by hand in LAD, see [`guard_safety_lad.md`](guard_safety_lad.md)) stops the cell as described below; the pause reason 4 is shown even when no order is active.
 
-**`ExecuteOrder` as built (reduced, section 16):** one order at a time, no queue. `CellCmd.cmdAddOrder` is taken when the cell is free and stays set until then, so a second order waits for the first: a queue one order deep. A quantity under 1 or over 999, or an empty product ID, is refused and the command cleared. An order is taken in any mode, Stop and Manual included; work starts only in Auto and Step. Both totes are clamped before the first pick; the source tote is requested whenever its position is empty. Counters are statics of the instance (`InstControlCell`, `instExec`): `statPicks`, `statMisses`, `statDrops`, `statDoublePicks`, `statNoCandidates`, `statEmptyTotes`, `statVisionFaults`, `statRobotFaults`, `statWeightMismatches`, `statOrdersDone`, `statOrdersFlagged`. The one product weighs 250 g (a constant of `ControlCell`). A flagged order lights the manual-check lamp until the next order is taken. `PR_ABORTED` and a vision or robot fault ask for a fresh image and are not counted as picks or misses.
+**`ExecuteOrder` as built (reduced, section 16):** one order at a time, no queue. `CellCmd.cmdAddOrder` is taken when the cell is free and stays set until then, so a second order waits for the first: a queue one order deep. A quantity under 1 or over 999, or an empty product ID, is refused and the command cleared; `CellStatus.orderRefused` says why (1 quantity, 2 product ID) until the next order is taken. An order is taken in any mode, Stop and Manual included; work starts only in Auto and Step. Both totes are clamped before the first pick; the source tote is requested whenever its position is empty. Counters are statics of the instance (`InstControlCell`, `instExec`): `statPicks`, `statMisses`, `statDrops`, `statDoublePicks`, `statNoCandidates`, `statEmptyTotes`, `statVisionFaults`, `statRobotFaults`, `statWeightMismatches`, `statOrdersDone`, `statOrdersFlagged`. The one product weighs 250 g (a constant of `ControlCell`). A flagged order lights the manual-check lamp until the next order is taken. `PR_ABORTED` and a vision or robot fault ask for a fresh image and are not counted as picks or misses.
 
 **Mode rule as built:** a mode change waits while a robot move is in flight, except **Stop**, which is always accepted and aborts the move: `HandleRobot` loses its enable. Returning to Auto resumes the order with a fresh image.
 
@@ -313,7 +313,7 @@ Time is taken from a free-running millisecond counter, not from the OB cycle.
 
 ## 12. Timing constants
 
-Two are global constants in the tag table `TagsConfig` (`SIM_ENABLE` and `OB30_INTERVAL_MS`). The others are constants of the block that uses them (`VAR CONSTANT`) or members of `SimControl`, as the last column says; the step timeouts of `HandleRobot` are still literals in its code. The values below are this draft's proposals.
+Two are global constants in the tag table `TagsConfig` (`SIM_ENABLE` and `OB30_INTERVAL_MS`). The others are constants of the block that uses them (`VAR CONSTANT`) or members of `SimControl`, as the last column says. The values below are this draft's proposals.
 
 | Constant | Value | Source | Defined in |
 |---|---|---|---|
@@ -323,9 +323,10 @@ Two are global constants in the tag table `TagsConfig` (`SIM_ENABLE` and `OB30_I
 | Vision reply time | 150 to 600 ms | Requirements | `SimControl.visionMinMs`, `visionMaxMs` |
 | Vision response timeout | 1 s | Requirements | `HandleVision`: `REPLY_TIMEOUT` |
 | Heartbeat period and link-down time | 1 s, 3 s | Requirements | `SimulateVision`: `HEARTBEAT_MS`; `HandleVision`: `HEARTBEAT_PERIOD`, `LINK_TIMEOUT` |
-| Robot step timeouts: `PickAck` / `PickDone` / `PlaceDone` | 1 s / 4 s / 3 s | Proposed | Literals in `HandleRobot` |
-| Robot `Ready` after `Enable`, fault clear after `Reset`, `InHome` after `Abort` | 2 s, 2 s, 10 s | Proposed | Literals in `HandleRobot` |
+| Robot step timeouts: `PickAck` / `PickDone` / `PlaceDone` | 1 s / 4 s / 3 s | Proposed | `HandleRobot`: `PICK_ACK_TIMEOUT`, `PICK_DONE_TIMEOUT`, `PLACE_DONE_TIMEOUT` |
+| Robot `Ready` after `Enable`, fault clear after `Reset`, `InHome` after `Abort` | 2 s, 2 s, 10 s | Proposed | `HandleRobot`: `READY_TIMEOUT`, `RESET_TIMEOUT`, `ABORT_TIMEOUT` |
 | Scale settle time before the weight check | 0.5 s | Proposed | `RunPickCycle`: `SETTLE_TIME` |
+| Wait before `InHome` counts after an `Abort` | 200 ms | Proposed | `HandleRobot`: `ABORT_SETTLE_TIME` |
 | Guards and position timeouts | see the block | Proposed | `RunPickCycle`: `VISION_GUARD_TIME`, `ROBOT_GUARD_TIME`; `ControlPosition`: `ARRIVAL_TIMEOUT`, `CLAMP_TIMEOUT`, `OPEN_TIMEOUT`, `LEAVE_TIMEOUT`, `OUT_RUN_TIME`, `REQUEST_HOLD_TIME` |
 
 ## 13. Tests

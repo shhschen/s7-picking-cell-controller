@@ -40,7 +40,7 @@ VERSION : 0.1
    STRUCT
       reqMode : Int;   // 0 Stop, 1 Auto, 2 Step, 3 Manual
       cmdStep : Bool;   // Step mode: run one pick cycle; the logic clears it
-      cmdReset : Bool;   // reset a safe stop or a robot fault; the logic clears it
+      cmdReset : Bool;   // reset a safe stop, a robot fault or a tote-position fault; one scan long, the logic clears it
       cmdClearMetrics : Bool;   // not used: the metrics are not part of this build
       cmdAddOrder : Bool;   // take newOrder when the cell is free (no queue); the logic clears it once the order is taken or refused
       newOrder : Struct
@@ -75,6 +75,12 @@ VERSION : 0.1
       activeOrderId : DInt;   // the order being executed
       itemsPicked : Int;   // items confirmed so far for it
       lastResult : Int;   // the last pick-cycle result code
+      orderRefused : Int;   // why the last order command was refused: 0 none, 1 quantity outside 1 to 999, 2 product ID empty; cleared when an order is taken
+      robotState : Int;   // handshake state of HandleRobot (HS_ constants, see docs/io_list.md section 8)
+      robotNeedsReset : Bool;   // the handshake waits for cmdReset (HS_WAIT_RESET): the robot is home, or an abort or a reset timed out
+      robotFaultCode : Int;   // 101 to 103 from the robot, 200 plus the step number for a handshake timeout, 0 if none
+      srcFaultCode : Int;   // fault code of the source tote position (PF_ constants of ControlPosition), 0 if none
+      ordFaultCode : Int;   // fault code of the order tote position, 0 if none
    END_STRUCT;
 
 END_TYPE
