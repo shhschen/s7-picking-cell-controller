@@ -8,7 +8,7 @@ Everything is designed to run in simulation, with no hardware. The robot, the vi
 
 Work in progress. Be aware of what is and is not done:
 
-- **Done, and compiling in TIA Portal V21 for a CPU 1516-3 PN/DP:** the interface design, the data types and data blocks, the simulated plant, robot and vision system, the input/output mapping, the telegram handling of the vision link, the robot handshake, one pick cycle with its vacuum and weight checks, order execution with the recovery rules for a missed grasp, a dropped item, a double pick, an empty tote and vision or robot faults, the safe-stop latch (written in ladder logic), the fault log and the organization blocks.
+- **Done, and compiling in TIA Portal V21 for a CPU 1516F-3 PN/DP (an F-CPU, used without a safety program of its own):** the interface design, the data types and data blocks, the simulated plant, robot and vision system, the input/output mapping, the telegram handling of the vision link, the robot handshake, one pick cycle with its vacuum and weight checks, order execution with the recovery rules for a missed grasp, a dropped item, a double pick, an empty tote and vision or robot faults, the safe-stop latch (written in ladder logic), the fault log and the organization blocks.
 - **Not done: nothing has been run yet.** S7-PLCSIM is not installed, so no behavior has been verified beyond the compiler. Every statement about how the cell behaves describes the design, not an observed run.
 - **Left out on purpose** to keep the scope small (`docs/architecture.md`, section 16): an order queue (one order at a time), a product table (one product, 250 g), the warehouse-system report, metrics, `Program_Alarm` alarms, a telegram log and a long-run test.
 
@@ -133,6 +133,7 @@ The TIA Portal project itself is binary and cannot be compared line by line, so 
 ## Requirements
 
 - TIA Portal V21, STEP 7 Professional
+- A CPU 1516F-3 PN/DP in the project (6ES7 516-3FP03-0AB0); the program uses no F-specific function
 - S7-PLCSIM V21 to run it (not yet used)
 
 ## License

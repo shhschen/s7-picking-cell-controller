@@ -8,7 +8,7 @@
 |---|---|
 | Engineering software | TIA Portal V21 (trial license), STEP 7 Professional |
 | PLC simulation | S7-PLCSIM V21. **Requested, not yet installed** (download awaits approval) |
-| CPU | S7-1500, CPU 1516-3 PN/DP, article number 6ES7 516-3AP03-0AB0, firmware V4.1 |
+| CPU | S7-1500, **CPU 1516F-3 PN/DP**, article number 6ES7 516-3FP03-0AB0, firmware V4.1. This is the F variant, an F-CPU that can also run a safety program. An earlier version of this table named the standard CPU 6ES7 516-3AP03-0AB0, which the project does not use (corrected 2026-12-01). Nothing in the program depends on the F variant: no F-program and no fail-safe I/O are written, and the safe-stop latch (`GuardSafety`) is ordinary logic on ordinary inputs. TIA Portal generates the safety administration, an F-runtime group and the blocks `FOB_RTG1`, `Main_Safety_RTG1` and `Main_Safety_RTG1_DB` for an F-CPU; they are left as generated |
 | Repository name | `s7-picking-cell-controller` |
 | Hosting | A personal GitHub account |
 | TIA Portal project files | The working project is kept outside this repository (it is binary and cannot be diffed). Block sources are exported as text into `src/`. The finished project is added to the repository as a `.zap21` archive after it has been run in S7-PLCSIM |
@@ -370,6 +370,7 @@ These rest on documentation or memory, not on a compile in V21:
 - ~~`Chars_TO_Strg` and `Strg_TO_Chars`~~ (telegrams are `Array[0..47] of Char`, parsed as `String`). **Compiles in V21** (spike file `TestFunctions.scl`, 2026-11-23). Behavior on a running CPU is not yet checked.
 - ~~The millisecond counter function (`TIME_TCK`)~~ for the metrics. **Compiles in V21**, same spike file; runtime behavior not yet checked.
 - ~~`Program_Alarm`: the number of associated values, and one instance per alarm.~~ Moot: alarms are not built (section 16).
+- Whether the project downloads to S7-PLCSIM as an F-CPU without further steps for the safety program. The safety program compiles and its consistency check passes (2026-12-01); nothing has been downloaded.
 - Whether S7-PLCSIM runs a CPU with central I/O modules configured. The real-I/O branch needs real `%I`/`%Q` addresses to compile, so the rack carries a digital input, a digital output and an analog input module (types chosen in the hardware catalog in Phase 3).
 - ~~Whether moving a block between source files and generated blocks keeps comments and the optimized-access attribute.~~ **Yes** for import: comments, optimized access and start values survived (checked 2026-11-23). The export back also keeps them (see below).
 

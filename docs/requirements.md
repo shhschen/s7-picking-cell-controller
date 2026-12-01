@@ -90,9 +90,9 @@ Handshake bits and a data block, as if over PROFINET I/O.
 
 **Baseline, on a standard CPU.** The light curtain and the door switch cause a **safe-stop request** to the robot (`Enable` is dropped) and stop the conveyors. A restart needs the guard closed **and** a reset command. The stop is recorded as safety downtime. The documentation states that a real cell implements this in a safety PLC or a safety relay with rated devices: the baseline only shows the sequence.
 
-*In this build:* built as `GuardSafety` in ladder logic. The safety downtime is not recorded, because the metrics are not built.
+*In this build:* built as `GuardSafety` in ladder logic, as ordinary code in the standard program, reading ordinary inputs. The project's CPU is an F-CPU (CPU 1516F-3 PN/DP), but no F-program and no fail-safe I/O are written. The safety downtime is not recorded, because the metrics are not built.
 
-**Stretch goal.** An F-CPU (CPU 1516F) with an F-program for the light curtain and the door switch, simulated in S7-PLCSIM. *Not built.*
+**Stretch goal.** An F-CPU (CPU 1516F) with an F-program for the light curtain and the door switch, simulated in S7-PLCSIM. *Not built.* The project already uses the F-CPU, so that part is in place; the F-program and the fail-safe I/O are not written, and the blocks that TIA Portal generates for an F-CPU are left as they are.
 
 ## 7. Acceptance tests
 

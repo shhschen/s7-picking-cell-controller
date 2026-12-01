@@ -25,8 +25,8 @@ The scope reduction of 2026-11-27 (`architecture.md` section 16) dropped the ord
 | Item | Setting |
 |---|---|
 | Project name | `S7_PickingCell`, stored outside the repository while it is built; the finished project is archived into it (see above) |
-| CPU | CPU 1516-3 PN/DP, 6ES7 516-3AP03-0AB0, firmware V4.1 |
-| Central modules | One digital input module (16 channels, 24 V DC), one digital output module (16 channels, 24 V DC), one analog input module (8 channels, voltage/current). Make sure the digital input and output start addresses are 0 and set the **analog input start address to 64**, so the addresses are those of [`io_list.md`](io_list.md): `%I0.0` to `%I0.5`, `%Q0.0` to `%Q1.3` and the scale channel `%IW64` |
+| CPU | CPU 1516F-3 PN/DP, 6ES7 516-3FP03-0AB0, firmware V4.1. An F-CPU: the project uses the F variant, but the program does not need it (`architecture.md` section 1). TIA Portal adds the safety administration, an F-runtime group and the blocks `FOB_RTG1`, `Main_Safety_RTG1` and `Main_Safety_RTG1_DB` by itself; leave them as generated |
+| Central modules | As built: a digital input module `DI 16x24VDC BA` (6ES7 521-1BH10-0AA0, slot 2), a digital output module `DQ 16x24VDC/0.5A BA` (6ES7 522-1BH10-0AA0, slot 3) and an analog input module `AI 4xU/I/RTD/TC ST` (6ES7 531-7QD00-0AB0, slot 4), all standard modules. Make sure the digital input and output start addresses are 0 and set the **analog input start address to 64**, so the addresses are those of [`io_list.md`](io_list.md): `%I0.0` to `%I0.5`, `%Q0.0` to `%Q1.3` and the scale channel `%IW64` |
 | Access control | CPU properties, **Protection & Security**, **Access control**: choose **Disable access control**. The project runs only on S7-PLCSIM. With the default (access control enabled, no user with the Full access right) the hardware compile fails with "At least one user must have the following runtime right: Full access". A real CPU would keep access control on |
 | Global constants | In the PLC tag table `TagsConfig`: `SIM_ENABLE` (`Bool`, `TRUE`), `OB30_INTERVAL_MS` (`Int`, `10`). More are added as the blocks that need them arrive |
 
