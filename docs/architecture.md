@@ -11,7 +11,7 @@
 | CPU | S7-1500, **CPU 1516F-3 PN/DP**, article number 6ES7 516-3FP03-0AB0, firmware V4.1. This is the F variant, an F-CPU that can also run a safety program. An earlier version of this table named the standard CPU 6ES7 516-3AP03-0AB0, which the project does not use (corrected 2026-12-01). Nothing in the program depends on the F variant: no F-program and no fail-safe I/O are written, and the safe-stop latch (`GuardSafety`) is ordinary logic on ordinary inputs. TIA Portal generates the safety administration, an F-runtime group and the blocks `FOB_RTG1`, `Main_Safety_RTG1` and `Main_Safety_RTG1_DB` for an F-CPU; they are left as generated |
 | Repository name | `s7-picking-cell-controller` |
 | Hosting | A personal GitHub account |
-| TIA Portal project files | The working project is kept outside this repository (it is binary and cannot be diffed). Block sources are exported as text into `src/`. No project archive (`.zap21`) is included: the project has been compiled but never run |
+| TIA Portal project files | The working project is kept outside this repository (it is binary and cannot be diffed). Block sources are exported as text into `src/`. The archive of the project as compiled on 2026-12-08 is in `project/` (`.zap21`); it has been compiled but never run |
 | Vision link | **Decided 2026-11-21: the vision simulator runs as an FB inside the PLC** and exchanges the same 48-character telegrams through a DB. A TCP version with an external Python program is not planned; it would be reconsidered only if S7-PLCSIM turns out to reach external programs and there is time left |
 
 The project was built in TIA Portal V21; S7-PLCSIM is not installed.

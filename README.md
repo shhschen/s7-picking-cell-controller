@@ -128,7 +128,7 @@ Taken from the TIA Portal V21 project on 2026-12-01 and 2026-12-08. **They show 
 
 These are the steps the design is built for. They have not been run.
 
-1. Import the sources in the order of [`docs/build_order.md`](docs/build_order.md), create the OBs and `GuardSafety` as described there, and download to S7-PLCSIM, which the author could not do (the installation was not approved). Read the note under step 9 first: `src/control_cell.scl` is the final version, while the order in `build_order.md` was followed with an earlier version of it from the git history.
+1. Either retrieve the project archive in `project/` (**Project, Retrieve** in TIA Portal V21), or import the sources in the order of [`docs/build_order.md`](docs/build_order.md), create the OBs and `GuardSafety` as described there, and download to S7-PLCSIM, which the author could not do (the installation was not approved). Read the note under step 9 first: `src/control_cell.scl` is the final version, while the order in `build_order.md` was followed with an earlier version of it from the git history.
 2. In a watch table, set `CellCmd.reqMode` to 1 (Auto), fill `CellCmd.newOrder` (order ID, quantity, and any product ID that is not empty, for example `P1`) and set `CellCmd.cmdAddOrder`.
 3. Watch `CellStatus`: the order state, the pick-cycle state, the pause reason and the items picked. The state numbers are listed in `docs/io_list.md` section 8. If the cell does not move, `CellStatus` also shows the robot's state and fault code, whether the robot waits for a reset, the fault codes of the two tote positions and, for an order that was not taken, `orderRefused`. The counters are not in `CellStatus`: they are `InstControlCell.instExec.statPicks` and the others (`docs/architecture.md` section 7).
 4. Provoke a failure from `SimControl`: `forceNextOutcome` for a missed grasp, a drop or a double pick; `visionExtraDelayMs` or `visionLinkEnabled` for vision faults; `injectRobotFault` for a robot fault; `simLightCurtainBroken` for the safe stop.
@@ -162,13 +162,15 @@ These are the steps the design is built for. They have not been run.
 | [`docs/ob_setup.md`](docs/ob_setup.md) | The organization blocks, which are created in TIA Portal rather than imported |
 | [`docs/guard_safety_lad.md`](docs/guard_safety_lad.md) | The safe-stop block, built by hand in ladder logic: the networks and how it is checked |
 | [`docs/images/`](docs/images/) | Screenshots of the TIA Portal project, shown in the README above |
+| [`project/`](project/) | The TIA Portal project archive (`.zap21`), compiled on 2026-12-08, never run |
 
 ## Repository layout
 
 - `src/` holds the block sources as text: UDTs (`.udt`), data blocks (`.db`) and SCL blocks (`.scl`), plus the PLC tag list (`plc_tags.tsv`), which is pasted into a TIA tag table. Import the block sources with **External source files**, **Generate blocks from source**. `organization_blocks.scl` is the text of the seven organization blocks for reference: they are created in TIA Portal and the code is pasted in, not imported (`docs/ob_setup.md`). The one ladder-logic block, `GuardSafety`, has no SCL source: `guard_safety.xml` is its export from TIA Portal (SIMATIC ML, written through a Version Control Interface workspace on 2026-12-08), and `docs/guard_safety_lad.md` describes it. The XML has not been imported back into a project to test the round trip.
+- `project/` holds the TIA Portal project archive (`.zap21`).
 - `docs/` holds the design documents.
 
-The TIA Portal project itself is binary and cannot be compared line by line, so the text sources in `src/` are the reference for reading and reviewing the code. The project has been compiled but never run, and no project archive (`.zap21`) is included: the repository holds the sources and documents only.
+The TIA Portal project itself is binary and cannot be compared line by line, so the text sources in `src/` are the reference for reading and reviewing the code. The project archive is in `project/` (`S7_PickingCell_20261208_1814.zap21`, TIA Portal V21): the whole project as compiled on 2026-12-08, including the hardware configuration and the ladder block. Open it in TIA Portal V21 with **Project, Retrieve**. It has been compiled but never run.
 
 ## Requirements
 

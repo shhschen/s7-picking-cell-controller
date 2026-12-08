@@ -1,6 +1,6 @@
 # Build order
 
-How the block sources in `src/` go into a TIA Portal project, in the order that compiles. The sources are in this repository. The project has been compiled but never run (the installation of S7-PLCSIM was not approved), and no project archive is included: only the sources are here.
+How the block sources in `src/` go into a TIA Portal project, in the order that compiles. The sources are in this repository. The project has been compiled but never run (the installation of S7-PLCSIM was not approved), and the project archive (`.zap21`, 2026-12-08) is in `project/`, next to the sources.
 
 ## Phases and what each delivered
 
@@ -16,7 +16,7 @@ The work was planned in nine phases, 0 to 8. The plan itself is not part of this
 | 5 Pick cycle and order | `HandleRobot` with the four-way handshake, `ClassifyWeight`, `RunPickCycle`, `ExecuteOrder`, and `ControlCell` wired to all of them. Recovery from a missed grasp, a dropped item, a double pick and an empty source tote; the four modes | Steps 24 to 28 (batches 5a and 5b), `architecture.md` section 7 |
 | 6 Safe stop | `GuardSafety` in LAD, built by hand: a latch that stops the cell when the light curtain or the door opens and restarts only after both are closed and a reset | Steps 29 and 30 (batch 6a), `guard_safety_lad.md` |
 | 7 Tests | Not started, and not possible: the tests need S7-PLCSIM, whose installation was not approved. Reduced to one demonstration run (`architecture.md` section 16) | |
-| 8 Finish | Not started: the demo script, the recording and the `.zap21` archive | |
+| 8 Finish | Partly done: the `.zap21` archive is in `project/`. Not done: the demo script and the recording, which need a run | |
 
 The scope reduction of 2026-11-27 (`architecture.md` section 16) dropped the order queue, the product table, the warehouse and vision logs, the metrics, the alarms and the 30-minute test. Recovery from failed picks (FR-03 to FR-06 of [`requirements.md`](requirements.md)), the robot part of FR-07 and the modes (FR-09) therefore came with Phase 5, the vision part of FR-07 with Phase 4, and the safe stop is Phase 6. The metrics and alarms were not built.
 
@@ -24,7 +24,7 @@ The scope reduction of 2026-11-27 (`architecture.md` section 16) dropped the ord
 
 | Item | Setting |
 |---|---|
-| Project name | `S7_PickingCell`, stored outside the repository while it is built; the finished project is archived into it (see above) |
+| Project name | `S7_PickingCell`, stored outside the repository while it was built; the archive of the compiled project is in `project/` |
 | CPU | CPU 1516F-3 PN/DP, 6ES7 516-3FP03-0AB0, firmware V4.1. An F-CPU: the project uses the F variant, but the program does not need it (`architecture.md` section 1). TIA Portal adds the safety administration, an F-runtime group and the blocks `FOB_RTG1`, `Main_Safety_RTG1` and `Main_Safety_RTG1_DB` by itself; leave them as generated |
 | Central modules | As built: a digital input module `DI 16x24VDC BA` (6ES7 521-1BH10-0AA0, slot 2), a digital output module `DQ 16x24VDC/0.5A BA` (6ES7 522-1BH10-0AA0, slot 3) and an analog input module `AI 4xU/I/RTD/TC ST` (6ES7 531-7QD00-0AB0, slot 4), all standard modules. Make sure the digital input and output start addresses are 0 and set the **analog input start address to 64**, so the addresses are those of [`io_list.md`](io_list.md): `%I0.0` to `%I0.5`, `%Q0.0` to `%Q1.3` and the scale channel `%IW64` |
 | Access control | CPU properties, **Protection & Security**, **Access control**: choose **Disable access control**. The project runs only on S7-PLCSIM. With the default (access control enabled, no user with the Full access right) the hardware compile fails with "At least one user must have the following runtime right: Full access". A real CPU would keep access control on |
