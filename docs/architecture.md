@@ -1,20 +1,20 @@
 # Architecture
 
-> **Status: the Phase 2 design (reviewed 2026-11-21; all nine defaults of section 14 accepted), with the differences of the build marked. Phases 3 to 6 are built and compile in TIA Portal; nothing has been run yet, because S7-PLCSIM is not installed.** Where the code differs from the design, the text says "as built" or "not built"; section 16 lists what the scope reduction of 2026-11-27 dropped. The blocks are written in the order of [`build_order.md`](build_order.md). The requirements the controller was built against are in [`requirements.md`](requirements.md), where the `FR-nn` and `AT-nn` numbers used throughout are defined. Section 14 lists the choices the requirements left open and the defaults taken. Companion documents: [`interface_spec.md`](interface_spec.md) (telegrams and handshakes) and [`io_list.md`](io_list.md) (every signal).
+> **Status: the Phase 2 design (reviewed 2026-11-21; all nine defaults of section 14 accepted), with the differences of the build marked. Phases 3 to 6 are built and compile in TIA Portal; nothing has been run, because the installation of S7-PLCSIM was not approved.** Where the code differs from the design, the text says "as built" or "not built"; section 16 lists what the scope reduction of 2026-11-27 dropped. The blocks are written in the order of [`build_order.md`](build_order.md). The requirements the controller was built against are in [`requirements.md`](requirements.md), where the `FR-nn` and `AT-nn` numbers used throughout are defined. Section 14 lists the choices the requirements left open and the defaults taken. Companion documents: [`interface_spec.md`](interface_spec.md) (telegrams and handshakes) and [`io_list.md`](io_list.md) (every signal).
 
 ## 1. Phase 0 decisions
 
 | Item | Decision |
 |---|---|
 | Engineering software | TIA Portal V21 (trial license), STEP 7 Professional |
-| PLC simulation | S7-PLCSIM V21. **Requested, not yet installed** (download awaits approval) |
+| PLC simulation | S7-PLCSIM V21. **Not available:** the installation was requested and not approved (2026-12-08), so nothing has been run |
 | CPU | S7-1500, **CPU 1516F-3 PN/DP**, article number 6ES7 516-3FP03-0AB0, firmware V4.1. This is the F variant, an F-CPU that can also run a safety program. An earlier version of this table named the standard CPU 6ES7 516-3AP03-0AB0, which the project does not use (corrected 2026-12-01). Nothing in the program depends on the F variant: no F-program and no fail-safe I/O are written, and the safe-stop latch (`GuardSafety`) is ordinary logic on ordinary inputs. TIA Portal generates the safety administration, an F-runtime group and the blocks `FOB_RTG1`, `Main_Safety_RTG1` and `Main_Safety_RTG1_DB` for an F-CPU; they are left as generated |
 | Repository name | `s7-picking-cell-controller` |
 | Hosting | A personal GitHub account |
-| TIA Portal project files | The working project is kept outside this repository (it is binary and cannot be diffed). Block sources are exported as text into `src/`. The finished project is added to the repository as a `.zap21` archive after it has been run in S7-PLCSIM |
+| TIA Portal project files | The working project is kept outside this repository (it is binary and cannot be diffed). Block sources are exported as text into `src/`. No project archive (`.zap21`) is included: the project has been compiled but never run |
 | Vision link | **Decided 2026-11-21: the vision simulator runs as an FB inside the PLC** and exchanges the same 48-character telegrams through a DB. A TCP version with an external Python program is not planned; it would be reconsidered only if S7-PLCSIM turns out to reach external programs and there is time left |
 
-The exact TIA Portal V21 update and S7-PLCSIM build will be added here once both are installed.
+The project was built in TIA Portal V21; S7-PLCSIM is not installed.
 
 ## 2. What this is, and what is simulated
 
@@ -331,7 +331,7 @@ Two are global constants in the tag table `TagsConfig` (`SIM_ENABLE` and `OB30_I
 
 ## 13. Tests
 
-Each acceptance test of [`requirements.md`](requirements.md) is driven from `SimControl` and `CellCmd` in a watch table. No external program is needed. **Nothing has been run yet** (S7-PLCSIM is not installed). AT-08, the 30-minute run, and the metrics watch table are dropped (section 16); the rest is still the plan.
+Each acceptance test of [`requirements.md`](requirements.md) is driven from `SimControl` and `CellCmd` in a watch table. No external program is needed. **Nothing has been run** (the installation of S7-PLCSIM was not approved). AT-08, the 30-minute run, and the metrics watch table are dropped (section 16); the rest is the plan, not done.
 
 | Test | How it is provoked |
 |---|---|

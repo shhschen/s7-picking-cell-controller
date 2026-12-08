@@ -28,9 +28,9 @@ Paste only the statements, below the interface table. Each OB's comment lines ar
 
 ```
 // The main cycle: read the field, decide, write the field. The order matters.
-"InstMapInputs"();    // FB MapInputs, called through its instance DB
-"InstControlCell"();  // FB ControlCell, called through its instance DB
-"MapOutputs"();       // FC MapOutputs: no instance DB, so it is called by its own name
+"InstMapInputs"();    // FB MapInputs, through its instance DB
+"InstControlCell"();  // FB ControlCell, through its instance DB
+"MapOutputs"();       // FC: no instance DB
 ```
 
 The names look inconsistent but follow one rule. A function block (FB) keeps its data in an instance DB, and in SCL a single-instance FB is called by the name of that DB: `"InstMapInputs"` is the instance DB of the FB `MapInputs`, and `"InstControlCell"` that of the FB `ControlCell`. A function (FC) has no memory and no instance DB, so it is called by its own name: `MapOutputs` is an FC. The same rule holds in OB30 below.
@@ -73,5 +73,5 @@ Use `82`, `86` and `121` in the other three. **Having these OBs is what keeps th
 
 - Compile hardware and software, no errors.
 - OB30 is priority 8 by default and interrupts OB1 (priority 1). That is why every variable has one writing OB (`architecture.md` section 6).
-- `src/organization_blocks.scl` was exported from TIA Portal and then edited by hand: the three comments on the OB1 calls and the `InstSimulateVision` line of OB30 were added to match the project, so the file is not a fresh export. The OB1 comments are also on this page. If the project does not have them yet, paste them into `MainCycle` in TIA Portal, so that the project and the file say the same. A new export would replace the hand edits with TIA's own text.
+- `src/organization_blocks.scl` is a fresh export from the TIA Portal project of 2026-12-08 (**Generate source from blocks**, then **Export**), changed only in format: the byte-order mark removed and tabs replaced by spaces. It matches the project, comments included.
 - Nothing runs until S7-PLCSIM is available.

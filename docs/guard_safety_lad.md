@@ -1,6 +1,6 @@
 # GuardSafety in LAD
 
-> **Status: Phase 6, batch 6a. The block is built by hand in TIA Portal and compiles, with `ControlCell` calling it (steps 29 and 30 of [`build_order.md`](build_order.md)). It has not been run: S7-PLCSIM is not installed, so the tests in section 6 are still to do.** `GuardSafety` is the one block of this project written in ladder logic (LAD), because an interlock with a latch reads naturally as contacts and coils. Everything else is SCL. TIA Portal can export a LAD block only as XML, so the repository keeps the logic here as text and, once the block works, as an exported file. Until then, a screenshot of the four networks as built (2026-12-01) is in [`images/01_guard_safety_lad.png`](images/01_guard_safety_lad.png).
+> **Status: Phase 6, batch 6a. The block is built by hand in TIA Portal and compiles, with `ControlCell` calling it (steps 29 and 30 of [`build_order.md`](build_order.md)). It has not been run: the installation of S7-PLCSIM was not approved, so the tests in section 6 have not been done.** `GuardSafety` is the one block of this project written in ladder logic (LAD), because an interlock with a latch reads naturally as contacts and coils. Everything else is SCL. TIA Portal can export a LAD block only as XML, so the repository keeps the logic here as text, as the exported file [`src/guard_safety.xml`](../src/guard_safety.xml) (SIMATIC ML, exported on 2026-12-08; it has not been imported into another project to test the round trip), and as a screenshot of the four networks as built (2026-12-01): [`images/01_guard_safety_lad.png`](images/01_guard_safety_lad.png).
 
 **This is a baseline that shows the sequence, not a safety function.** A real cell implements the guard logic in a safety PLC or a safety relay with rated devices. The project's CPU is an F-CPU, but this block is ordinary logic: it runs in the standard program, reads ordinary inputs and is not an F-program, and the CPU is simulated, not real. The README says so.
 
@@ -82,7 +82,7 @@ Why two separate networks for set and reset: they cannot be true together, becau
 2. Import the new `src/control_cell.scl` (step 30 of [`build_order.md`](build_order.md)): `ControlCell` now declares `instGuard : "GuardSafety"` and calls it, so the block has to exist first.
 3. Compile hardware and software once more.
 
-## 6. How it will be checked (when S7-PLCSIM is available)
+## 6. How it would be checked (not done: S7-PLCSIM is not available)
 
 | Test | Expected |
 |---|---|

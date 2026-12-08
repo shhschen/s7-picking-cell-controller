@@ -1,4 +1,4 @@
-# The raw TIA Portal project file and zip files stay out; the finished project is added as a .zap21 archive
+# The raw TIA Portal project file and zip files stay out
 *.ap21
 *.zip
 

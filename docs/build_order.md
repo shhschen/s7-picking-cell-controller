@@ -1,6 +1,6 @@
 # Build order
 
-How the block sources in `src/` go into a TIA Portal project, in the order that compiles. The sources are in this repository. The finished TIA project is added as a `.zap21` archive after it has been run in S7-PLCSIM; until then only the sources are here.
+How the block sources in `src/` go into a TIA Portal project, in the order that compiles. The sources are in this repository. The project has been compiled but never run (the installation of S7-PLCSIM was not approved), and no project archive is included: only the sources are here.
 
 ## Phases and what each delivered
 
@@ -15,7 +15,7 @@ The work was planned in nine phases, 0 to 8. The plan itself is not part of this
 | 4 Vision link | The `VisionLink` DB, the telegram helpers (`REQ`, `RES`, `LIF`), the vision simulator and `HandleVision`: sequence check, 1 s timeout, heartbeat and link status | Steps 17 to 23 (batches 4a and 4b), `interface_spec.md` |
 | 5 Pick cycle and order | `HandleRobot` with the four-way handshake, `ClassifyWeight`, `RunPickCycle`, `ExecuteOrder`, and `ControlCell` wired to all of them. Recovery from a missed grasp, a dropped item, a double pick and an empty source tote; the four modes | Steps 24 to 28 (batches 5a and 5b), `architecture.md` section 7 |
 | 6 Safe stop | `GuardSafety` in LAD, built by hand: a latch that stops the cell when the light curtain or the door opens and restarts only after both are closed and a reset | Steps 29 and 30 (batch 6a), `guard_safety_lad.md` |
-| 7 Tests | Not started. The tests need S7-PLCSIM. Reduced to one demonstration run (`architecture.md` section 16) | |
+| 7 Tests | Not started, and not possible: the tests need S7-PLCSIM, whose installation was not approved. Reduced to one demonstration run (`architecture.md` section 16) | |
 | 8 Finish | Not started: the demo script, the recording and the `.zap21` archive | |
 
 The scope reduction of 2026-11-27 (`architecture.md` section 16) dropped the order queue, the product table, the warehouse and vision logs, the metrics, the alarms and the 30-minute test. Recovery from failed picks (FR-03 to FR-06 of [`requirements.md`](requirements.md)), the robot part of FR-07 and the modes (FR-09) therefore came with Phase 5, the vision part of FR-07 with Phase 4, and the safe stop is Phase 6. The metrics and alarms were not built.
@@ -134,7 +134,7 @@ Step 28 re-imports a file that was imported before: let TIA **overwrite** both b
 | 29 | Create `GuardSafety` in TIA Portal, language **LAD**, and build its four networks by hand | the FB `GuardSafety`; see [`guard_safety_lad.md`](guard_safety_lad.md) |
 | 30 | Import `src/control_cell.scl` again, overwriting | `ControlCell` calls `GuardSafety` |
 
-Step 29 is not an import: a LAD block cannot be written as source text. Step 30 needs the block to exist, so do 29 first. Step 30 changes the interface of `ControlCell` again (one more multi-instance), so the notes on `InstControlCell` under batch 5b apply here too.
+Step 29 is not an import: a LAD block cannot be written as source text (its export is `src/guard_safety.xml`). Step 30 needs the block to exist, so do 29 first. Step 30 changes the interface of `ControlCell` again (one more multi-instance), so the notes on `InstControlCell` under batch 5b apply here too.
 
 ### Changes after the first build (2026-11-30)
 
